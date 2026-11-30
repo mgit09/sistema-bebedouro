@@ -7,6 +7,7 @@
 //
 //    1  + Enter  = INICIAR (sai do estado morto, a lógica começa a valer)
 //    0  + Enter  = ESTADO MORTO (desliga todas as bombas e para a lógica)
+//    2  + Enter  = MODO MANUAL (testa uma bomba por vez, por 5 segundos)
 //
 //  Sempre que mandar 1, a lógica recomeça do zero (estado NORMAL).
 // =====================================================================
@@ -17,6 +18,8 @@
 // comandos:
 //   1   inicia o sistema (sai do estado morto)
 //   0   estado morto (para tudo e desliga as bombas)
+//   2   modo manual (a= bomba1, s= bomba2, d= bomba3; cada acionamento dura 5 s)
+//   x   desliga todas as bombas (disponível somente no modo manual)
 //   p   liga/desliga a participação do pH na decisão de trocar a água
 //       (padrão: DESLIGADA, o pH só é lido e mostrado; só o TDS decide)
 //   i   inverte a lógica das boias (sinal em nível alto <-> nível baixo)
@@ -127,6 +130,7 @@ const unsigned long TEMPO_MAXIMO_BOMBA1_MS = 20000;    // bomba de reposição
 const unsigned long TEMPO_MAXIMO_BOMBA2_MS = 20000;    // bomba de descarte
 const unsigned long TEMPO_MAXIMO_BOMBA3_MS = 30000;    // bomba de circulação
 const unsigned long PAUSA_FORCADA_DA_BOMBA_MS = 7000;  // tempo de pausa forçada
+const unsigned long TEMPO_TESTE_MANUAL_MS = 5000;      // cada teste manual dura 5 segundos
 
 // amostragem dos sensores analógicos
 const int QUANTIDADE_DE_AMOSTRAS = 20;
@@ -185,6 +189,9 @@ bool boiasDoBebedouroIncoerentes = false;
 
 // o sistema liga no estado morto
 bool sistemaAtivo = false;
+bool modoManual = false;
+Bomba* bombaEmTesteManual = nullptr;
+unsigned long instanteInicioTesteManualMs = 0;
 
 EstadoDaTroca estadoDaTroca = ESTADO_NORMAL;
 
@@ -512,6 +519,14 @@ bool bombaPodeLigar(Bomba& bomba) {
     bomba: bomba a ser ligada
 */
 void ligarBomba(Bomba& bomba) {
+  // Intertravamento central: nunca permite duas bombas ligadas simultaneamente.
+  for (int indice = 0; indice < 3; indice++) {
+    Bomba* outra = todasAsBombas[indice];
+    if (outra != &bomba && outra->ligada) {
+      registrarEvento(String("BLOQUEADO: ") + bomba.nome + " não ligou porque " + outra->nome + " já está ligada");
+      return;
+    }
+  }
   bomba.ligada = true;
   bomba.instanteDeLigamentoMs = millis();
   digitalWrite(bomba.pinoDoMosfet, NIVEL_LOGICO_BOMBA_LIGADA);
@@ -627,6 +642,7 @@ void protegerContraBombaLigadaPorTempoDemais() {
         + " s. Desligada, pausa forçada de " + String(PAUSA_FORCADA_DA_BOMBA_MS / 1000) + " s"
       );
       desligarBomba(bomba);
+      if (bombaEmTesteManual == &bomba) bombaEmTesteManual = nullptr;
       bomba.emPausaForcada = true;
       bomba.fimDaPausaForcadaMs = millis() + PAUSA_FORCADA_DA_BOMBA_MS;
     }
@@ -792,6 +808,8 @@ void atualizarEstadoDaTroca() {
   Entra no ESTADO MORTO: desliga todas as bombas e para a lógica
 */
 void entrarNoEstadoMorto() {
+  modoManual = false;
+  bombaEmTesteManual = nullptr;
   sistemaAtivo = false;
   desligarTodasAsBombas();
   for (int indice = 0; indice < 3; indice++) {
@@ -801,9 +819,66 @@ void entrarNoEstadoMorto() {
 }
 
 /*
+  Entra no modo manual. A lógica automática fica totalmente suspensa.
+*/
+void entrarNoModoManual() {
+  desligarTodasAsBombas();
+  sistemaAtivo = false;
+  modoManual = true;
+  bombaEmTesteManual = nullptr;
+  registrarEvento("=== MODO MANUAL: a= bomba1, s= bomba2, d= bomba3 (5 s); x= desligar tudo; 1= normal; 0= morto ===");
+}
+
+/*
+  Aciona uma bomba somente no modo manual. Um teste dura 5 segundos.
+  Se a mesma bomba já estiver ligada, a tecla desliga-a imediatamente.
+  Se outra bomba estiver ligada, o novo comando é recusado.
+*/
+void acionarBombaManual(Bomba& bomba) {
+  if (!modoManual) return;
+
+  if (bomba.ligada) {
+    desligarBomba(bomba);
+    bombaEmTesteManual = nullptr;
+    registrarEvento("Teste manual cancelado antes dos 5 s");
+    return;
+  }
+
+  if (algumaBombaEstaLigada()) {
+    registrarEvento("Comando ignorado: já existe outra bomba ligada. Aguarde terminar ou pressione x");
+    return;
+  }
+
+  desligarTodasAsBombas();
+  ligarBomba(bomba);
+  if (bomba.ligada) {
+    bombaEmTesteManual = &bomba;
+    instanteInicioTesteManualMs = millis();
+    registrarEvento("Teste manual: desligamento automático em 5 segundos");
+  }
+}
+
+/*
+  Encerra automaticamente cada acionamento manual após 5 segundos.
+*/
+void atualizarTesteManual() {
+  if (!modoManual || bombaEmTesteManual == nullptr) return;
+
+  if (millis() - instanteInicioTesteManualMs >= TEMPO_TESTE_MANUAL_MS) {
+    desligarBomba(*bombaEmTesteManual);
+    bombaEmTesteManual = nullptr;
+    registrarEvento("Fim do teste manual de 5 segundos");
+    instanteDaUltimaBombaLigadaMs = millis();
+  }
+}
+
+/*
   Sai do estado morto e começa a lógica do zero (estado NORMAL)
 */
 void iniciarSistema() {
+  desligarTodasAsBombas();
+  modoManual = false;
+  bombaEmTesteManual = nullptr;
   estadoDaTroca = ESTADO_NORMAL;
   qualidadeRuimEmAnalise = false;
   bloqueioPosTrocaAtivo = false;
@@ -821,8 +896,10 @@ void iniciarSistema() {
 void imprimirAjuda() {
   Serial.println();
   Serial.println("=== Comandos ===");
-  Serial.println("1 iniciar (sai do estado morto) | 0 ESTADO MORTO (para tudo)");
-  Serial.println("p liga/desliga o pH na decisão de troca | i inverte lógica das boias | m pausa/retoma terminal | ? ajuda");
+  Serial.println("1 iniciar NORMAL | 0 ESTADO MORTO | 2 entrar no MODO MANUAL");
+  Serial.println("No MODO MANUAL: a=bomba1, s=bomba2, d=bomba3 (5 s cada); x=desligar tudo");
+  Serial.println("A tecla da bomba ativa também a desliga antes dos 5 s. Nunca liga duas juntas.");
+  Serial.println("p pH na decisão | i inverter boias | m pausar terminal | ? ajuda");
   Serial.println();
 }
 
@@ -838,6 +915,30 @@ void tratarComando(char tecla) {
       break;
     case '0':
       entrarNoEstadoMorto();
+      break;
+    case '2':
+      entrarNoModoManual();
+      break;
+    case 'a':
+    case 'A':
+      if (modoManual) acionarBombaManual(bomba1_reposicao);
+      break;
+    case 's':
+    case 'S':
+      if (modoManual) acionarBombaManual(bomba2_descarte);
+      break;
+    case 'd':
+    case 'D':
+      if (modoManual) acionarBombaManual(bomba3_circulacao);
+      break;
+    case 'x':
+    case 'X':
+      if (modoManual) {
+        desligarTodasAsBombas();
+        bombaEmTesteManual = nullptr;
+        instanteDaUltimaBombaLigadaMs = millis();
+        registrarEvento("MODO MANUAL: todas as bombas desligadas");
+      }
       break;
     case 'm': 
     case 'M': 
@@ -905,6 +1006,10 @@ const char* descreverNivelDoBebedouro() {
   Explica em texto o que o sistema espera que aconteça agora (ajuda a lembrar de mexer nas boias)
 */
 String descreverProximoPasso() {
+  if (modoManual) {
+    if (bombaEmTesteManual != nullptr) return String("MANUAL: ") + bombaEmTesteManual->nome + " ligada; desliga automaticamente ao completar 5 s";
+    return "MANUAL: escolha a= bomba1, s= bomba2 ou d= bomba3 (teste de 5 s)";
+  }
   if (!sistemaAtivo) {
     return "ESTADO MORTO: nada aciona. Digite 1 para iniciar";
   }
@@ -980,7 +1085,7 @@ void imprimirResumo() {
   Serial.print("[");
   Serial.print(millis() / 1000.0, 1);
   Serial.print(" s] MODO: ");
-  Serial.print(sistemaAtivo ? "ATIVO" : "ESTADO MORTO");
+  Serial.print(modoManual ? "MODO MANUAL" : (sistemaAtivo ? "NORMAL/ATIVO" : "ESTADO MORTO"));
   Serial.print(" | troca: ");
   Serial.print(nomeDoEstado(estadoDaTroca));
   Serial.print(" | bombas 1 2 3 = ");
@@ -1081,8 +1186,12 @@ void loop() {
   atualizarPresencaDoGato();
   medirQualidadeDaAgua();
 
-  if (sistemaAtivo) {
-    // lógica
+  if (modoManual) {
+    // No modo manual, nenhuma lógica automática ou condição dos sensores controla as bombas.
+    atualizarTesteManual();
+    protegerContraBombaLigadaPorTempoDemais();
+  } else if (sistemaAtivo) {
+    // lógica automática do modo NORMAL
     atualizarEstadoDaTroca();
     controlarBombas();
     protegerContraBombaLigadaPorTempoDemais();

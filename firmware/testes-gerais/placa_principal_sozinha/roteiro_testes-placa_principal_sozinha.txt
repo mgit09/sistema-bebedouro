@@ -8,8 +8,13 @@ LEGENDA
   A cada 3 s o Monitor Serial mostra um resumo com a linha "próximo passo", que diz o que fazer.
 
 COMANDOS DO MONITOR SERIAL
-  1  = Iniciar sistema (sai do ESTADO MORTO)
+  1  = Iniciar sistema (sai do ESTADO MORTO e entra no NORMAL)
   0  = Entrar no ESTADO MORTO (para tudo e desliga as bombas)
+  2  = Entrar no MODO MANUAL (ignora a lógica automática)
+  a  = Testar bomba1 (reposição) por 5 s, somente no MODO MANUAL
+  s  = Testar bomba2 (descarte) por 5 s, somente no MODO MANUAL
+  d  = Testar bomba3 (circulação) por 5 s, somente no MODO MANUAL
+  x  = Desligar todas as bombas, somente no MODO MANUAL
   p  = Liga/desliga a participação do pH na decisão de troca
   i  = Inverte a lógica das boias (HIGH/pull-down <-> LOW/pull-up)
   m  = Pausa / retoma a impressão de mensagens no terminal (congelar para ler logs)
@@ -165,6 +170,33 @@ Digitar 1: a lógica recomeça do zero (estado NORMAL). Antes, deixe as boias na
 Com o sistema ativo, FECHAR snivel_beb_min e snivel_beb_max juntas.
 Esperado: "ERRO: as duas boias do bebedouro estão fechadas", bombas desligadas e bloqueadas.
 ABRIR uma delas: "Boias do bebedouro voltaram a ficar coerentes".
+
+======================================================================
+9. MODO MANUAL: TESTE INDIVIDUAL DAS BOMBAS
+======================================================================
+
+Este modo ignora as condições das boias, presença, TDS, pH e estado da troca.
+Os comandos a, s e d só funcionam depois de entrar no MODO MANUAL com 2.
+Cada acionamento dura no máximo 5 segundos e desliga automaticamente.
+A mesma tecla da bomba ativa também pode desligá-la antes dos 5 segundos.
+Nunca é permitido ligar duas bombas ao mesmo tempo; se outra estiver ligada,
+o novo comando é recusado. x desliga todas imediatamente.
+
+9.1 Digitar 2. Esperado: "MODO MANUAL" no resumo e todas as bombas desligadas.
+9.2 Digitar a. Esperado: bomba1 liga; após 5 s desliga sozinha.
+9.3 Digitar s. Esperado: bomba2 liga; após 5 s desliga sozinha.
+9.4 Digitar d. Esperado: bomba3 liga; após 5 s desliga sozinha.
+9.5 Ligar uma bomba e apertar a tecla dela novamente. Esperado: desliga imediatamente.
+9.6 Ligar uma bomba e apertar a tecla de outra. Esperado: segundo comando recusado;
+    a primeira bomba continua sendo a única ligada.
+9.7 Ligar uma bomba e digitar x. Esperado: todas desligadas imediatamente.
+9.8 Digitar 1. Esperado: sai do manual e inicia a lógica NORMAL do zero.
+9.9 Digitar 0. Esperado: sai do manual e entra no ESTADO MORTO, tudo desligado.
+9.10 Fora do MODO MANUAL, digitar a, s ou d. Esperado: nenhuma bomba é acionada.
+
+ATENÇÃO: faça os testes com o circuito hidráulico preparado para o acionamento.
+O modo manual ignora sensores e intertravamentos de processo (nível/água cheia).
+A proteção de tempo máximo já existente continua ativa como segunda proteção.
 
 ======================================================================
 ORDEM SUGERIDA
