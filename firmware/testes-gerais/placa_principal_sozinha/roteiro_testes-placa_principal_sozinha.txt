@@ -1,0 +1,174 @@
+ROTEIRO DE TESTE: CENÁRIO 1 (ESP32 NO NOTEBOOK)
+Sketch: cenario1_logica.ino / placa_principal_sozinha.txt
+Monitor Serial em 115200 baud
+
+LEGENDA
+  FECHAR boia = fazer o contato fechar (o pino vai ao GND em nível LOW). A boia "envia sinal".
+  ABRIR boia  = desfazer o contato (pino em nível HIGH por pull-up). A boia "sem sinal".
+  A cada 3 s o Monitor Serial mostra um resumo com a linha "próximo passo", que diz o que fazer.
+
+COMANDOS DO MONITOR SERIAL
+  1  = Iniciar sistema (sai do ESTADO MORTO)
+  0  = Entrar no ESTADO MORTO (para tudo e desliga as bombas)
+  p  = Liga/desliga a participação do pH na decisão de troca
+  i  = Inverte a lógica das boias (HIGH/pull-down <-> LOW/pull-up)
+  m  = Pausa / retoma a impressão de mensagens no terminal (congelar para ler logs)
+  ?  = Imprime a lista de ajuda/comandos
+
+======================================================================
+CONFIGURAÇÃO INICIAL (antes de mandar o código e antes do comando 1)
+======================================================================
+
+Boias (todas ABERTAS):
+  snivel_beb_max (GPIO18)     ABERTA
+  snivel_beb_min (GPIO19)     ABERTA
+  snivel_agua_suja (GPIO23)   ABERTA
+  snivel_agua_limpa (GPIO21)  ABERTA
+
+Isso significa: bebedouro com nível intermediário, água suja com espaço, água limpa disponível.
+
+Outros:
+  Mão longe do sensor de presença (nada a menos de 30 cm).
+  Sonda de TDS em um recipiente com água BOA (TDS abaixo de 120 ppm, ex.: água filtrada).
+  Sonda de pH em qualquer solução (o pH não decide a troca por padrão).
+  Bombas desconectadas (o Monitor Serial mostra qual estaria ligada).
+
+======================================================================
+O QUE AS DUAS BOIAS DO BEBEDOURO SIGNIFICAM
+======================================================================
+
+  snivel_beb_min   snivel_beb_max   significado
+  ABERTA           ABERTA           nível intermediário (normal)
+  FECHADA          ABERTA           nível no MÍNIMO
+  ABERTA           FECHADA          bebedouro CHEIO
+  FECHADA          FECHADA          INCOERENTE (erro): todas as bombas desligam e nenhuma liga
+
+Subindo a água de verdade: mínimo -> intermediário -> cheio = (min fechada) -> (as duas abertas) -> (max fechada).
+Na hora de emular, NUNCA deixe as duas fechadas: abra a de mínimo antes de fechar a de máximo.
+
+======================================================================
+0. CONFERIR OS SENSORES NO ESTADO MORTO (nada aciona)
+======================================================================
+
+Ao mandar o código o sistema liga no ESTADO MORTO. As bombas não ligam, mesmo com sensor mexendo.
+
+0.1 Olhar as primeiras linhas: "Motivo do último reinício" e a "Leitura bruta das boias".
+    Com as boias abertas, a leitura deve ser 1 nas quatro (lógica padrão: sinal em nível baixo / LOW com pull-up).
+    Se vier 0 com as boias abertas, digitar i (inverte a lógica).
+0.2 Fechar e abrir cada boia, uma por vez. O Monitor Serial escreve "Boia <nome> (GPIO..): FECHADA/ABERTA".
+    Conferir que o nome bate com a boia que você mexeu.
+0.3 Mão a menos de 30 cm do sensor: "Presença detectada". Tirar: "Presença sumiu".
+0.4 Esperar 5 s sem mão: TDS e pH passam a aparecer no resumo (alternando a cada 1 s).
+    Trocar a sonda de TDS para água ruim (salgada, por ex.): o TDS deve subir acima de 120 ppm.
+    Voltar para água boa. Nada liga (estado morto).
+0.5 DICA: Se precisar ler logs sem novas mensagens rolando, digite m para pausar o terminal. Digite m novamente para retomar.
+0.6 Digitar 1 só quando tudo estiver conferido e as boias na configuração inicial.
+
+======================================================================
+1. CIRCULAÇÃO (bomba3)
+======================================================================
+
+Digitar 1. Estado NORMAL.
+Faça: mão a menos de 30 cm do sensor.
+Esperado: após 3 s de presença, "LIGOU bomba3 (circulação)".
+Faça: tirar a mão.
+Esperado: após 3 s de ausência, "desligou bomba3".
+Extra (nível cai durante circulação): com a bomba3 ligada e a mão no sensor, FECHAR snivel_beb_min:
+       A bomba3 desliga imediatamente (nível no mínimo).
+       A bomba1 (reposição) LIGA imediatamente para encher a cuba e evitar funcionamento a seco.
+       Se a mão continuar no sensor com a bomba1 ligada, a bomba1 continua enchendo e a bomba3 NÃO liga.
+       A bomba1 só para quando snivel_beb_max FECHA (abrir snivel_beb_min primeiro, depois fechar snivel_beb_max).
+       Depois ABRIR snivel_beb_max (nível volta ao intermediário).
+
+======================================================================
+2. REPOSIÇÃO (bomba1)
+======================================================================
+
+Faça: FECHAR snivel_beb_min (nível no mínimo), mão longe.
+Esperado: a bomba1 LIGA imediatamente (reposição). TDS e pH ficam "sem leitura".
+Faça: emular a água subindo: ABRIR snivel_beb_min, esperar 1 s, FECHAR snivel_beb_max.
+Esperado: "desligou bomba1" (bebedouro cheio).
+Faça: ABRIR snivel_beb_max (nível volta ao intermediário).
+
+Extra (água limpa acabando): FECHAR snivel_agua_limpa e depois FECHAR snivel_beb_min.
+Esperado: a bomba1 NÃO liga. Com a bomba1 ligada, FECHAR snivel_agua_limpa desliga a bomba1.
+Depois ABRIR as duas.
+
+======================================================================
+3. TROCA DE ÁGUA COMPLETA POR TDS ALTO (bomba2 e bomba1)
+======================================================================
+
+Partida: estado NORMAL, boias na configuração inicial, mão longe, TDS na água BOA.
+Esperar o resumo mostrar "medição: permitida" e TDS abaixo de 120.
+
+3.1 Trocar a sonda de TDS para a água RUIM (acima de 120 ppm).
+    Esperado: TDS sobe, "Qualidade ruim detectada: confirmando por 6 s".
+    (Se voltar para a água boa antes dos 6 s: "contagem zerada".)
+3.2 Aguardar 6 s com a água ruim.
+    Esperado: "Qualidade ruim confirmada: estado AGUARDANDO".
+3.3 Mão longe: após 5 s de ausência, "LIGOU bomba2 (descarte)", estado DESCARTANDO.
+    Se a mão estiver no sensor, o descarte só começa 5 s depois de tirá-la.
+    Durante a troca a circulação não liga, mesmo com a mão no sensor.
+3.4 Emular a água baixando: FECHAR snivel_beb_min.
+    Esperado: "desligou bomba2", "Descarte terminado: estado REABASTECENDO", "LIGOU bomba1".
+3.5 AGORA trocar a sonda de TDS para a água BOA (a leitura está invalidada porque o bebedouro está no mínimo).
+3.6 Emular a água subindo: ABRIR snivel_beb_min, esperar 1 s, FECHAR snivel_beb_max.
+    Esperado: "desligou bomba1", "Reabastecimento terminado: estado NORMAL (bloqueio de 15 s)".
+    TDS e pH "sem leitura" por 15 s, depois "Fim do bloqueio pós-troca".
+    Depois de mais 5 s sem bombas ligadas, o TDS volta a aparecer (agora baixo).
+3.7 ABRIR snivel_beb_max (nível intermediário).
+
+Se esquecer o passo 3.5, depois do bloqueio o TDS ruim volta e uma NOVA troca será pedida (comportamento esperado).
+
+======================================================================
+4. DESCARTE PAUSADO POR ÁGUA SUJA CHEIA
+======================================================================
+
+Durante o DESCARTANDO (bomba2 ligada, passo 3.3), FECHAR snivel_agua_suja.
+Esperado: "desligou bomba2", estado continua DESCARTANDO.
+ABRIR snivel_agua_suja: a bomba2 volta a ligar sozinha (gato ausente por 5 s).
+Depois siga do passo 3.4.
+
+======================================================================
+5. pH NA DECISÃO DE TROCA (comando p)
+======================================================================
+
+Padrão: o pH só é lido. O resumo mostra "(só leitura)".
+5.1 Com a sonda de TDS em água boa, colocar a sonda de pH em solução fora da faixa (ex.: vinagre, pH < 6).
+    Esperado: o resumo mostra "FORA DA FAIXA", mas NADA acontece (pH ignorado).
+5.2 Digitar p. Esperado: "pH PARTICIPA da decisão de troca".
+    Em 6 s: "Qualidade ruim confirmada: estado AGUARDANDO". Siga a troca como no passo 3.
+5.3 Digitar p de novo para voltar a ignorar o pH.
+
+======================================================================
+6. PROTEÇÃO DE TEMPO (pausa forçada)
+======================================================================
+
+Para testar sem esperar, no topo do código, reduza TEMPO_MAXIMO_BOMBA3_MS e PAUSA_FORCADA_DA_BOMBA_MS.
+Faça: mão no sensor de presença por 33s (3s confirmação presença + 30s circulação contínua).
+Esperado: "PROTEÇÃO: bomba3 ... ligada por mais de 30 s. Desligada, pausa forçada de 7 s".
+Após 10 s: "Fim da pausa forçada: bomba3 liberada" e, com a mão ainda no sensor, a bomba3 liga de novo.
+Valores padrão do código: bombas 1 e 2 - 20s, bomba3 (circulação) - 30s, pausa de 7s.
+
+======================================================================
+7. ESTADO MORTO DURANTE A OPERAÇÃO
+======================================================================
+
+Com alguma bomba ligada, digitar 0.
+Esperado: "desligou ..." e "ESTADO MORTO". Nada volta a ligar, mesmo mexendo nos sensores.
+Digitar 1: a lógica recomeça do zero (estado NORMAL). Antes, deixe as boias na configuração inicial.
+
+======================================================================
+8. BOIAS INCOERENTES
+======================================================================
+
+Com o sistema ativo, FECHAR snivel_beb_min e snivel_beb_max juntas.
+Esperado: "ERRO: as duas boias do bebedouro estão fechadas", bombas desligadas e bloqueadas.
+ABRIR uma delas: "Boias do bebedouro voltaram a ficar coerentes".
+
+======================================================================
+ORDEM SUGERIDA
+======================================================================
+
+0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
+Entre os testes, volte as boias para a configuração inicial e espere o estado ficar NORMAL.
