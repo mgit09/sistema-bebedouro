@@ -1,8 +1,8 @@
 resumo dos testes:
 
-1.
-2.
-3. 
+1. circulação - ok
+2. reposição - ok
+3. troca de água por tds - ok
 4. pausar descarte tanque cheio - ok 
 observações: 
 - a presença aparecer enquanto o tanque está cheio não liga a bomba de circulação. está certo isso.
@@ -11,3 +11,5 @@ observações:
 6. pausa forçada - ok
 7. estado morto durante operação - ok
 8. boias incoerentes - ok
+9. modo manual - ok
+10. sensores simulados
