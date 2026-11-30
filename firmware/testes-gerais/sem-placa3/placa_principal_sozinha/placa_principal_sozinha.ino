@@ -23,9 +23,11 @@
 //   p   liga/desliga a participação do pH na decisão de trocar a água
 //       (padrão: DESLIGADA, o pH só é lido e mostrado; só o TDS decide)
 //   i   inverte a lógica das boias (sinal em nível alto <-> nível baixo)
+//   @sim SENSOR on|off       ativa/desativa simulação (tds, ph, gato, bebMin, bebMax, aguaSuja, aguaLimpa)
+//   @valor SENSOR VALOR      define valor simulado (tds=ppm, ph, gato=cm; boias=1 fechada/0 aberta)
 //   ?   mostra esta lista e o estado
 //
-// sensores reais: TDS, pH, ultrassônico de presença e as 4 boias (mexidas à mão)
+// sensores: TDS, pH, ultrassônico de presença e as 4 boias; cada um pode usar leitura real ou simulada
 //
 // LÓGICA SEGUIDA (sinal presente = a condição descrita está ocorrendo):
 //
@@ -61,6 +63,8 @@
 // (os MOSFETs são acionados do mesmo jeito e o Monitor Serial mostra qual bomba estaria ligada)
 
 #include <Arduino.h>
+#include <math.h>
+#include <stdlib.h>
 #include <esp_system.h>
 #include <WiFi.h>
 #include <WebServer.h>
@@ -178,12 +182,14 @@ struct Boia {
   bool comSinal;                       // estado já filtrado (true = contato fechado)
   bool leituraBruta;                   // última leitura, ainda sem filtro
   unsigned long instanteDaMudancaMs;   // quando a leitura bruta mudou pela última vez
+  bool simulada;                       // usa valor informado pelo usuário em vez do GPIO
+  bool valorSimulado;                  // true = fechada/com sinal; false = aberta/sem sinal
 };
 
-Boia snivel_beb_max = {"snivel_beb_max", PINO_SNIVEL_BEB_MAX, false, false, 0};
-Boia snivel_beb_min = {"snivel_beb_min", PINO_SNIVEL_BEB_MIN, false, false, 0};
-Boia snivel_agua_suja = {"snivel_agua_suja", PINO_SNIVEL_AGUA_SUJA, false, false, 0};
-Boia snivel_agua_limpa = {"snivel_agua_limpa", PINO_SNIVEL_AGUA_LIMPA, false, false, 0};
+Boia snivel_beb_max = {"snivel_beb_max", PINO_SNIVEL_BEB_MAX, false, false, 0, false, false};
+Boia snivel_beb_min = {"snivel_beb_min", PINO_SNIVEL_BEB_MIN, false, false, 0, false, false};
+Boia snivel_agua_suja = {"snivel_agua_suja", PINO_SNIVEL_AGUA_SUJA, false, false, 0, false, false};
+Boia snivel_agua_limpa = {"snivel_agua_limpa", PINO_SNIVEL_AGUA_LIMPA, false, false, 0, false, false};
 
 Boia* todasAsBoias[4] = {&snivel_beb_max, &snivel_beb_min, &snivel_agua_suja, &snivel_agua_limpa};
 
@@ -199,6 +205,14 @@ Bomba* bombaEmTesteManual = nullptr;
 unsigned long instanteInicioTesteManualMs = 0;
 
 EstadoDaTroca estadoDaTroca = ESTADO_NORMAL;
+
+// Simulação independente por sensor (desativada por padrão = leitura física).
+bool gatoSimulado = false;
+float distanciaSimuladaDoGatoEmCentimetros = DISTANCIA_SEM_ECO_EM_CENTIMETROS;
+bool tdsSimulado = false;
+float tdsSimuladoEmPpm = 80.0;
+bool phSimulado = false;
+float phSimuladoValor = 7.2;
 
 // presença do gato
 float distanciaDoGatoEmCentimetros = DISTANCIA_SEM_ECO_EM_CENTIMETROS;
@@ -226,6 +240,10 @@ unsigned long instanteDoUltimoResumoMs = 0;
 
 // controle de pausa das mensagens no terminal 
 bool terminalPausado = false;
+
+// Buffer para comandos de simulação digitados como linha no Monitor Serial (@sim / @valor).
+String bufferComandoTexto = "";
+bool recebendoComandoTexto = false;
 
 // Histórico curto de eventos para a página web (mais recentes primeiro na API).
 const int QUANTIDADE_EVENTOS_WEB = 20;
@@ -316,6 +334,17 @@ void configurarPinosDasBoias() {
 */
 void atualizarBoia(Boia& boia) {
   unsigned long agoraMs = millis();
+
+  if (boia.simulada) {
+    if (boia.comSinal != boia.valorSimulado) {
+      boia.comSinal = boia.valorSimulado;
+      boia.leituraBruta = boia.valorSimulado;
+      boia.instanteDaMudancaMs = agoraMs;
+      registrarEvento(String("Boia ") + boia.nome + " simulada: " + (boia.comSinal ? "FECHADA (com sinal)" : "ABERTA (sem sinal)"));
+    }
+    return;
+  }
+
   bool leituraAgora = (digitalRead(boia.pino) == nivelLogicoComSinal);
 
   if (leituraAgora != boia.leituraBruta) {
@@ -384,6 +413,19 @@ float medirDistanciaEmCentimetros() {
 */
 void atualizarPresencaDoGato() {
   unsigned long agoraMs = millis();
+
+  if (gatoSimulado) {
+    distanciaDoGatoEmCentimetros = distanciaSimuladaDoGatoEmCentimetros;
+    bool presencaSimulada = distanciaDoGatoEmCentimetros < DISTANCIA_MAXIMA_DE_PRESENCA_EM_CENTIMETROS;
+    if (presencaSimulada != gatoPresente) {
+      gatoPresente = presencaSimulada;
+      instanteDaUltimaMudancaDePresencaMs = agoraMs;
+      leiturasSeguidasDiferentes = 0;
+      registrarEvento(String("Presença do gato simulada: ") + (gatoPresente ? "PRESENTE" : "AUSENTE") + " (" + String(distanciaDoGatoEmCentimetros, 1) + " cm)");
+    }
+    instanteDaUltimaLeituraDePresencaMs = agoraMs;
+    return;
+  }
 
   if (agoraMs - instanteDaUltimaLeituraDePresencaMs < INTERVALO_ENTRE_LEITURAS_DE_PRESENCA_MS) {
     return;
@@ -705,7 +747,7 @@ String motivoDaMedicaoNaoPermitida() {
   As medições continuam no estado morto (só leitura)
 */
 void medirQualidadeDaAgua() {
-  // termina o bloqueio pós-troca quando o tempo de estabilização passa
+  // Termina o bloqueio pós-troca quando o tempo de estabilização passa.
   if (bloqueioPosTrocaAtivo && (millis() - instanteDoFimDaTrocaMs >= TEMPO_DE_ESTABILIZACAO_APOS_TROCA_MS)) {
     bloqueioPosTrocaAtivo = false;
     registrarEvento("Fim do bloqueio pós-troca: medição liberada");
@@ -713,32 +755,39 @@ void medirQualidadeDaAgua() {
 
   leituraDeQualidadePermitida = medicaoDeQualidadeEstaPermitida();
 
-  // sensores fora da água: as leituras antigas deixam de valer
+  // Valores simulados ficam disponíveis continuamente, mesmo quando a medição física estaria bloqueada.
+  if (tdsSimulado) {
+    tdsEmPpm = tdsSimuladoEmPpm;
+    tdsValido = true;
+  }
+  if (phSimulado) {
+    ph = phSimuladoValor;
+    phValido = true;
+  }
+
+  // Sensores físicos fora da água deixam de fornecer leitura válida; os simulados permanecem válidos.
   if (snivel_beb_min.comSinal) {
-    tdsValido = false;
-    phValido = false;
+    if (!tdsSimulado) tdsValido = false;
+    if (!phSimulado) phValido = false;
     return;
   }
 
-  if (!leituraDeQualidadePermitida) {
-    return;
-  }
+  if (!leituraDeQualidadePermitida || (tdsSimulado && phSimulado)) return;
+  if (millis() - instanteDaUltimaMedicaoMs < INTERVALO_ENTRE_MEDICOES_DE_QUALIDADE_MS) return;
 
-  if (millis() - instanteDaUltimaMedicaoMs < INTERVALO_ENTRE_MEDICOES_DE_QUALIDADE_MS) {
-    return;
-  }
+  // Alterna entre os sensores físicos disponíveis. Um sensor simulado não ocupa o turno de leitura.
+  bool medirTdsAgora = proximaMedicaoEhTds;
+  if (tdsSimulado && !phSimulado) medirTdsAgora = false;
+  else if (phSimulado && !tdsSimulado) medirTdsAgora = true;
 
-  // alterna entre TDS e pH
-  if (proximaMedicaoEhTds) {
+  if (medirTdsAgora && !tdsSimulado) {
     tdsEmPpm = calcularTdsPelaTensao(lerTensaoFiltradaEmVolts(PINO_SENSOR_TDS));
     tdsValido = true;
-  } else {
+  } else if (!medirTdsAgora && !phSimulado) {
     ph = calcularPhPelaTensao(lerTensaoFiltradaEmVolts(PINO_SENSOR_PH));
     phValido = true;
   }
-  proximaMedicaoEhTds = !proximaMedicaoEhTds;
-
-  // o instante é guardado depois da leitura, que leva algumas centenas de ms
+  proximaMedicaoEhTds = !medirTdsAgora;
   instanteDaUltimaMedicaoMs = millis();
 }
 
@@ -914,7 +963,121 @@ void imprimirAjuda() {
   Serial.println("No MODO MANUAL: a=bomba1, s=bomba2, d=bomba3 (5 s cada); x=desligar tudo");
   Serial.println("A tecla da bomba ativa também a desliga antes dos 5 s. Nunca liga duas juntas.");
   Serial.println("p pH na decisão | i inverter boias | m pausar terminal | ? ajuda");
+  Serial.println("Simulação individual (Monitor Serial, terminar com Enter):");
+  Serial.println("  @sim tds on|off       @valor tds 150");
+  Serial.println("  @sim ph on|off        @valor ph 7.2");
+  Serial.println("  @sim gato on|off      @valor gato 10   (distância em cm; <30 = presente)");
+  Serial.println("  @sim bebMin|bebMax|aguaSuja|aguaLimpa on|off");
+  Serial.println("  @valor bebMin|bebMax|aguaSuja|aguaLimpa 1|0 (1=fechada, 0=aberta)");
+  Serial.println("Na página web, use o painel Sensores reais / simulados.");
+  Serial.println("ATENÇÃO: em NORMAL, sensores simulados também podem acionar bombas reais.");
   Serial.println();
+}
+
+bool converterNumeroConfiguracao(const String& texto, float& resultado) {
+  String limpo = texto;
+  limpo.trim();
+  if (limpo.length() == 0) return false;
+  char* fim = nullptr;
+  resultado = strtof(limpo.c_str(), &fim);
+  return fim != limpo.c_str() && *fim == '\0' && !isnan(resultado) && !isinf(resultado);
+}
+
+// Configura uma fonte de sensor. Retorna false se o nome/valor não for válido.
+bool configurarSensorSimulado(const String& sensorRecebido, bool simulado, const String& valor, bool atualizarValor) {
+  String sensor = sensorRecebido;
+  sensor.toLowerCase();
+  sensor.trim();
+
+  if (sensor == "tds") {
+    if (atualizarValor) {
+      float v;
+      if (!converterNumeroConfiguracao(valor, v) || v < 0.0 || v > 5000.0) return false;
+      tdsSimuladoEmPpm = v;
+    }
+    tdsSimulado = simulado;
+    if (tdsSimulado) { tdsEmPpm = tdsSimuladoEmPpm; tdsValido = true; }
+    else tdsValido = false;
+  } else if (sensor == "ph") {
+    if (atualizarValor) {
+      float v;
+      if (!converterNumeroConfiguracao(valor, v) || v < 0.0 || v > 14.0) return false;
+      phSimuladoValor = v;
+    }
+    phSimulado = simulado;
+    if (phSimulado) { ph = phSimuladoValor; phValido = true; }
+    else phValido = false;
+  } else if (sensor == "gato") {
+    if (atualizarValor) {
+      float v;
+      if (!converterNumeroConfiguracao(valor, v) || v < 0.0 || v > 400.0) return false;
+      distanciaSimuladaDoGatoEmCentimetros = v;
+    }
+    gatoSimulado = simulado;
+    if (gatoSimulado) {
+      distanciaDoGatoEmCentimetros = distanciaSimuladaDoGatoEmCentimetros;
+      bool presente = distanciaDoGatoEmCentimetros < DISTANCIA_MAXIMA_DE_PRESENCA_EM_CENTIMETROS;
+      if (presente != gatoPresente) {
+        gatoPresente = presente;
+        instanteDaUltimaMudancaDePresencaMs = millis();
+        registrarEvento(String("Presença do gato simulada: ") + (gatoPresente ? "PRESENTE" : "AUSENTE"));
+      }
+    }
+  } else {
+    Boia* boia = nullptr;
+    if (sensor == "bebmin") boia = &snivel_beb_min;
+    else if (sensor == "bebmax") boia = &snivel_beb_max;
+    else if (sensor == "agu suja" || sensor == "aguasuja") boia = &snivel_agua_suja;
+    else if (sensor == "agualimpa") boia = &snivel_agua_limpa;
+    if (boia == nullptr) return false;
+    if (atualizarValor) {
+      if (valor != "0" && valor != "1" && valor != "on" && valor != "off" && valor != "true" && valor != "false") return false;
+      boia->valorSimulado = (valor == "1" || valor == "on" || valor == "true");
+    }
+    boia->simulada = simulado;
+    if (boia->simulada) {
+      boia->comSinal = boia->valorSimulado;
+      boia->leituraBruta = boia->valorSimulado;
+      boia->instanteDaMudancaMs = millis();
+    }
+  }
+
+  qualidadeRuimEmAnalise = false;
+  registrarEvento(String("Sensor ") + sensor + (simulado ? " configurado como SIMULADO" : " configurado como REAL"));
+  return true;
+}
+
+void processarComandoTextoSerial(String linha) {
+  linha.trim();
+  linha.toLowerCase();
+  if (!linha.startsWith("@")) return;
+  int primeiroEspaco = linha.indexOf(' ');
+  int segundoEspaco = (primeiroEspaco >= 0) ? linha.indexOf(' ', primeiroEspaco + 1) : -1;
+  if (primeiroEspaco < 0 || segundoEspaco < 0) {
+    Serial.println("Formato inválido. Use @sim SENSOR on|off ou @valor SENSOR VALOR");
+    return;
+  }
+  String acao = linha.substring(1, primeiroEspaco);
+  String sensor = linha.substring(primeiroEspaco + 1, segundoEspaco);
+  String valor = linha.substring(segundoEspaco + 1);
+  valor.trim();
+  bool ok = false;
+  if (acao == "sim") {
+    if (valor == "on" || valor == "1" || valor == "true") ok = configurarSensorSimulado(sensor, true, "", false);
+    else if (valor == "off" || valor == "0" || valor == "false") ok = configurarSensorSimulado(sensor, false, "", false);
+  } else if (acao == "valor") {
+    // Atualiza o valor mantendo a fonte atual; se ainda estiver real, apenas prepara o valor para quando simular.
+    bool atual = false;
+    if (sensor == "tds") atual = tdsSimulado;
+    else if (sensor == "ph") atual = phSimulado;
+    else if (sensor == "gato") atual = gatoSimulado;
+    else if (sensor == "bebmin") atual = snivel_beb_min.simulada;
+    else if (sensor == "bebmax") atual = snivel_beb_max.simulada;
+    else if (sensor == "aguasuja") atual = snivel_agua_suja.simulada;
+    else if (sensor == "agualimpa") atual = snivel_agua_limpa.simulada;
+    ok = configurarSensorSimulado(sensor, atual, valor, true);
+  }
+  Serial.println(ok ? "Configuração de simulação aplicada." : "Comando/valor inválido. Confira o nome do sensor e a faixa permitida.");
 }
 
 /*
@@ -997,7 +1160,21 @@ void tratarComando(char tecla) {
 */
 void tratarComandosDoMonitorSerial() {
   while (Serial.available() > 0) {
-    tratarComando(Serial.read());
+    char c = (char)Serial.read();
+    if (recebendoComandoTexto) {
+      if (c == '\n' || c == '\r') {
+        if (bufferComandoTexto.length() > 0) processarComandoTextoSerial(bufferComandoTexto);
+        bufferComandoTexto = "";
+        recebendoComandoTexto = false;
+      } else if (bufferComandoTexto.length() < 100) {
+        bufferComandoTexto += c;
+      }
+    } else if (c == '@') {
+      recebendoComandoTexto = true;
+      bufferComandoTexto = "@";
+    } else {
+      tratarComando(c);
+    }
   }
 }
 
@@ -1112,24 +1289,30 @@ void imprimirResumo() {
   Serial.print(descreverNivelDoBebedouro());
   Serial.print(" (min=");
   Serial.print(snivel_beb_min.comSinal);
+  Serial.print(snivel_beb_min.simulada ? " SIM" : " REAL");
   Serial.print(" max=");
   Serial.print(snivel_beb_max.comSinal);
+  Serial.print(snivel_beb_max.simulada ? " SIM" : " REAL");
   Serial.print(") | água suja cheia=");
   Serial.print(snivel_agua_suja.comSinal);
+  Serial.print(snivel_agua_suja.simulada ? " SIM" : " REAL");
   Serial.print(" | água limpa no mínimo=");
-  Serial.println(snivel_agua_limpa.comSinal);
+  Serial.print(snivel_agua_limpa.comSinal);
+  Serial.println(snivel_agua_limpa.simulada ? " SIM" : " REAL");
 
   Serial.print("  gato: ");
   Serial.print(gatoPresente ? "PRESENTE" : "ausente");
-  Serial.print(" (");
+  Serial.print(gatoSimulado ? " [SIMULADO] (" : " [REAL] (");
   Serial.print(distanciaDoGatoEmCentimetros, 1);
   Serial.println(" cm)");
 
   Serial.print("  TDS: ");
   Serial.print(tdsValido ? String(tdsEmPpm, 0) + " ppm" : String("sem leitura"));
+  Serial.print(tdsSimulado ? " [SIMULADO]" : " [REAL]");
   Serial.print(tdsEstaRuim() ? " (RUIM, decide)" : "");
   Serial.print(" | pH: ");
   Serial.print(phValido ? String(ph, 2) : String("sem leitura"));
+  Serial.print(phSimulado ? " [SIMULADO]" : " [REAL]");
   Serial.print(phParticipaDaDecisao ? " (participa da decisão)" : " (só leitura)");
   Serial.println(phEstaForaDaFaixa() ? " FORA DA FAIXA" : "");
 
@@ -1147,6 +1330,7 @@ void iniciarServidorWeb();
 void tratarPaginaInicial();
 void tratarApiStatus();
 void tratarApiComando();
+void tratarApiSimulacao();
 String escaparJson(const String& valor);
 
 // ===============================================================
@@ -1284,7 +1468,14 @@ void tratarApiStatus() {
     unsigned long restante = (decorrido >= TEMPO_TESTE_MANUAL_MS) ? 0 : (TEMPO_TESTE_MANUAL_MS - decorrido + 999) / 1000;
     json += String(restante);
   } else json += "0";
-  json += ",\"eventos\":[";
+  json += ",\"simulacao\":{\"tds\":{\"on\":"; json += (tdsSimulado ? "true" : "false"); json += ",\"valor\":"; json += String(tdsSimuladoEmPpm, 1); json += "},";
+  json += "\"ph\":{\"on\":"; json += (phSimulado ? "true" : "false"); json += ",\"valor\":"; json += String(phSimuladoValor, 2); json += "},";
+  json += "\"gato\":{\"on\":"; json += (gatoSimulado ? "true" : "false"); json += ",\"valor\":"; json += String(distanciaSimuladaDoGatoEmCentimetros, 1); json += "},";
+  json += "\"bebMin\":{\"on\":"; json += (snivel_beb_min.simulada ? "true" : "false"); json += ",\"valor\":"; json += (snivel_beb_min.valorSimulado ? "true" : "false"); json += "},";
+  json += "\"bebMax\":{\"on\":"; json += (snivel_beb_max.simulada ? "true" : "false"); json += ",\"valor\":"; json += (snivel_beb_max.valorSimulado ? "true" : "false"); json += "},";
+  json += "\"aguaSuja\":{\"on\":"; json += (snivel_agua_suja.simulada ? "true" : "false"); json += ",\"valor\":"; json += (snivel_agua_suja.valorSimulado ? "true" : "false"); json += "},";
+  json += "\"aguaLimpa\":{\"on\":"; json += (snivel_agua_limpa.simulada ? "true" : "false"); json += ",\"valor\":"; json += (snivel_agua_limpa.valorSimulado ? "true" : "false"); json += "}},";
+  json += "\"eventos\":[";
   for (int i = 0; i < quantidadeEventosWeb; i++) {
     int idx = (indiceEventoWeb - 1 - i + QUANTIDADE_EVENTOS_WEB) % QUANTIDADE_EVENTOS_WEB;
     if (i) json += ",";
@@ -1316,6 +1507,29 @@ void tratarApiComando() {
   servidorWeb.send(200, "application/json", "{\"ok\":true}");
 }
 
+void tratarApiSimulacao() {
+  if (!servidorWeb.hasArg("sensor") || !servidorWeb.hasArg("simulado")) {
+    servidorWeb.send(400, "application/json", "{\"ok\":false,\"erro\":\"Informe sensor e simulado\"}");
+    return;
+  }
+  String sensor = servidorWeb.arg("sensor");
+  String modo = servidorWeb.arg("simulado");
+  bool simulado;
+  if (modo == "1" || modo == "true" || modo == "on") simulado = true;
+  else if (modo == "0" || modo == "false" || modo == "off") simulado = false;
+  else {
+    servidorWeb.send(400, "application/json", "{\"ok\":false,\"erro\":\"Estado de simulação inválido\"}");
+    return;
+  }
+  bool temValor = servidorWeb.hasArg("valor");
+  String valor = temValor ? servidorWeb.arg("valor") : "";
+  if (!configurarSensorSimulado(sensor, simulado, valor, temValor)) {
+    servidorWeb.send(400, "application/json", "{\"ok\":false,\"erro\":\"Sensor ou valor inválido\"}");
+    return;
+  }
+  servidorWeb.send(200, "application/json", "{\"ok\":true}");
+}
+
 void iniciarServidorWeb() {
   WiFi.mode(WIFI_AP);
   bool iniciou = WiFi.softAP("bebedouro-gatos", "bebedouro123");
@@ -1329,6 +1543,7 @@ void iniciarServidorWeb() {
   servidorWeb.on("/", HTTP_GET, tratarPaginaInicial);
   servidorWeb.on("/api/status", HTTP_GET, tratarApiStatus);
   servidorWeb.on("/api/comando", HTTP_POST, tratarApiComando);
+  servidorWeb.on("/api/simulacao", HTTP_POST, tratarApiSimulacao);
   servidorWeb.onNotFound([]() { servidorWeb.send(404, "text/plain", "Página não encontrada"); });
   servidorWeb.begin();
 }

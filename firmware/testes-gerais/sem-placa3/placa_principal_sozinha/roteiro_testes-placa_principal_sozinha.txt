@@ -202,5 +202,47 @@ A proteção de tempo máximo já existente continua ativa como segunda proteç�
 ORDEM SUGERIDA
 ======================================================================
 
-0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8
+0 -> 1 -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10
 Entre os testes, volte as boias para a configuração inicial e espere o estado ficar NORMAL.
+======================================================================
+10. SIMULAÇÃO INDIVIDUAL DOS SENSORES
+======================================================================
+
+Cada sensor pode usar sua leitura REAL ou um valor SIMULADO, independentemente dos demais.
+Após reiniciar o ESP32, todos voltam ao modo REAL. A simulação não altera os modos NORMAL,
+MORTO e MANUAL; ela apenas troca a origem dos dados usados pelo sistema.
+
+Pelo Monitor Serial (115200 baud), selecione final de linha Newline ou Both NL & CR.
+Comandos (digite a linha inteira e pressione Enter):
+  @sim tds on             ativa TDS simulado
+  @valor tds 150          define TDS simulado em 150 ppm
+  @sim ph on              ativa pH simulado
+  @valor ph 7.2           define pH simulado em 7,20
+  @sim gato on            ativa presença simulada
+  @valor gato 10          10 cm = gato presente (abaixo de 30 cm)
+  @valor gato 100         100 cm = gato ausente
+  @sim bebMin on          ativa simulação da boia de mínimo
+  @valor bebMin 1         FECHADA / com sinal (0 = ABERTA)
+
+Nomes disponíveis: tds, ph, gato, bebMin, bebMax, aguaSuja e aguaLimpa.
+Para voltar um sensor à leitura física, use @sim SENSOR off.
+Faixas: TDS 0 a 5000 ppm; pH 0 a 14; gato 0 a 400 cm; boias 1=fechada e 0=aberta.
+
+Na página web, use o painel "Sensores reais / simulados": escolha REAL ou SIMULADO,
+informe o valor e pressione Aplicar. Cada sensor tem seu próprio controle. O painel de
+status identifica quais estão simulados.
+
+10.1 Ative somente @sim ph on e @valor ph 5.5. Esperado: o resumo mostra pH 5,50 [SIMULADO]
+     e indica FORA DA FAIXA. Com pH ignorado (padrão), isso não deve iniciar uma troca.
+10.2 Digite p para permitir que o pH participe. Se a medição/condições da lógica permitirem,
+     o valor simulado de pH deve ser considerado pela decisão de qualidade.
+10.3 Ative @sim tds on e @valor tds 180. Esperado: TDS 180 ppm [SIMULADO] e qualidade ruim.
+10.4 Ative @sim gato on e @valor gato 10. Esperado: presença simulada do gato.
+     Use @valor gato 100 para simular ausência.
+10.5 Simule as boias individualmente. Para o bebedouro, nunca deixe bebMin e bebMax fechadas
+     ao mesmo tempo: essa combinação é considerada incoerente e bloqueia as bombas.
+10.6 Misture sensores simulados e reais; confirme no resumo e na página web a origem de cada um.
+10.7 Para encerrar, use @sim SENSOR off em cada sensor simulado ou reinicie o ESP32.
+
+ATENÇÃO: em modo NORMAL, os valores simulados participam da automação exatamente como
+leituras reais e podem ligar bombas. Faça os primeiros testes com as bombas desconectadas.
