@@ -12,7 +12,7 @@
 //  Sempre que mandar 1, a lógica recomeça do zero (estado NORMAL).
 // =====================================================================
 //
-// cenário 1: ESP32 alimentado pelo notebook, sem placa 3 e sem página web
+// cenário de teste: ESP32 com Monitor Serial e página web local via Wi-Fi
 // Monitor Serial em 115200 baud (qualquer final de linha serve)
 //
 // comandos:
@@ -62,6 +62,11 @@
 
 #include <Arduino.h>
 #include <esp_system.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include "pagina_bebedouro.h"
+
+WebServer servidorWeb(80);
 
 // ===============================================================
 // pinos (conforme a placa 2)
@@ -222,6 +227,12 @@ unsigned long instanteDoUltimoResumoMs = 0;
 // controle de pausa das mensagens no terminal 
 bool terminalPausado = false;
 
+// Histórico curto de eventos para a página web (mais recentes primeiro na API).
+const int QUANTIDADE_EVENTOS_WEB = 20;
+String eventosWeb[QUANTIDADE_EVENTOS_WEB];
+int indiceEventoWeb = 0;
+int quantidadeEventosWeb = 0;
+
 // ===============================================================
 // utilidades
 // ===============================================================
@@ -232,8 +243,11 @@ bool terminalPausado = false;
     texto: descrição do evento
 */
 void registrarEvento(const String& texto) {
-  if (terminalPausado) return; // não imprime eventos se o terminal estiver pausado
-  Serial.println("[" + String(millis() / 1000.0, 1) + " s] " + texto);
+  String evento = "[" + String(millis() / 1000.0, 1) + " s] " + texto;
+  eventosWeb[indiceEventoWeb] = evento;
+  indiceEventoWeb = (indiceEventoWeb + 1) % QUANTIDADE_EVENTOS_WEB;
+  if (quantidadeEventosWeb < QUANTIDADE_EVENTOS_WEB) quantidadeEventosWeb++;
+  if (!terminalPausado) Serial.println(evento);
 }
 
 /*
@@ -969,6 +983,7 @@ void tratarComando(char tecla) {
       break;
     case '?':
       imprimirAjuda();
+      registrarEvento("Ajuda solicitada: 1=normal, 0=morto, 2=manual, a/s/d=testar bombas, x=desligar, p=pH, i=boias");
       instanteDoUltimoResumoMs = 0;
       break;
     default:
@@ -1126,6 +1141,15 @@ void imprimirResumo() {
 }
 
 // ===============================================================
+// interface web (servidor e API JSON)
+// ===============================================================
+void iniciarServidorWeb();
+void tratarPaginaInicial();
+void tratarApiStatus();
+void tratarApiComando();
+String escaparJson(const String& valor);
+
+// ===============================================================
 // programa principal
 // ===============================================================
 
@@ -1135,6 +1159,7 @@ void imprimirResumo() {
 void setup() {
   Serial.begin(115200);
   delay(500);
+  iniciarServidorWeb();
 
   // bombas começam desligadas antes de virarem saída
   for (int indice = 0; indice < 3; indice++) {
@@ -1155,7 +1180,7 @@ void setup() {
 
   Serial.println();
   Serial.println("==================================================");
-  Serial.println(" CENÁRIO 1: ESP32 NO NOTEBOOK. LIGA NO ESTADO MORTO");
+  Serial.println(" BEBEDOURO: WIFI + PAGINA WEB. LIGA NO ESTADO MORTO");
   Serial.println("==================================================");
   Serial.print("Motivo do último reinício: ");
   Serial.println(descreverMotivoDoReinicio(esp_reset_reason()));
@@ -1179,6 +1204,7 @@ void setup() {
   Lê os sensores sempre; a lógica e as bombas só funcionam fora do estado morto
 */
 void loop() {
+  servidorWeb.handleClient();
   tratarComandosDoMonitorSerial();
 
   // leituras (sempre, inclusive no estado morto)
@@ -1201,4 +1227,108 @@ void loop() {
   }
 
   imprimirResumo();
+}
+
+// ===============================================================
+// implementação da interface web
+// ===============================================================
+
+String escaparJson(const String& valor) {
+  String saida;
+  saida.reserve(valor.length() + 8);
+  for (unsigned int i = 0; i < valor.length(); i++) {
+    char c = valor[i];
+    if (c == '"' || c == '\\') { saida += '\\'; saida += c; }
+    else if (c == '\n') saida += "\\n";
+    else if (c == '\r') saida += "\\r";
+    else if (c == '\t') saida += "\\t";
+    else if ((uint8_t)c >= 0x20) saida += c;
+  }
+  return saida;
+}
+
+void tratarPaginaInicial() {
+  servidorWeb.send_P(200, "text/html; charset=utf-8", PAGINA_BEBEDOURO_HTML);
+}
+
+void tratarApiStatus() {
+  String json;
+  json.reserve(2600);
+  const char* modo = modoManual ? "MANUAL" : (sistemaAtivo ? "NORMAL" : "MORTO");
+  json += "{\"modo\":\""; json += modo; json += "\",\"estadoTroca\":\"";
+  json += nomeDoEstado(estadoDaTroca); json += "\",\"uptimeSegundos\":"; json += String(millis() / 1000);
+  json += ",\"bombas\":[";
+  for (int i = 0; i < 3; i++) { if (i) json += ","; json += (todasAsBombas[i]->ligada ? "true" : "false"); }
+  json += "],\"boias\":{";
+  json += "\"bebMin\":"; json += (snivel_beb_min.comSinal ? "true" : "false");
+  json += ",\"bebMax\":"; json += (snivel_beb_max.comSinal ? "true" : "false");
+  json += ",\"aguaSujaCheia\":"; json += (snivel_agua_suja.comSinal ? "true" : "false");
+  json += ",\"aguaLimpaMinimo\":"; json += (snivel_agua_limpa.comSinal ? "true" : "false");
+  json += ",\"bebedouro\":\""; json += escaparJson(descreverNivelDoBebedouro()); json += "\"},";
+  json += "\"gatoPresente\":"; json += (gatoPresente ? "true" : "false");
+  json += ",\"distanciaCm\":"; json += String(distanciaDoGatoEmCentimetros, 1);
+  json += ",\"tdsValido\":"; json += (tdsValido ? "true" : "false");
+  json += ",\"tdsPpm\":"; json += String(tdsEmPpm, 1);
+  json += ",\"tdsRuim\":"; json += (tdsEstaRuim() ? "true" : "false");
+  json += ",\"phValido\":"; json += (phValido ? "true" : "false");
+  json += ",\"ph\":"; json += String(ph, 2);
+  json += ",\"phParticipa\":"; json += (phParticipaDaDecisao ? "true" : "false");
+  json += ",\"phForaFaixa\":"; json += (phEstaForaDaFaixa() ? "true" : "false");
+  json += ",\"medicaoPermitida\":"; json += (leituraDeQualidadePermitida ? "true" : "false");
+  json += ",\"motivoMedicao\":\""; json += escaparJson(leituraDeQualidadePermitida ? "Medição permitida" : motivoDaMedicaoNaoPermitida()); json += "\"";
+  json += ",\"proximoPasso\":\""; json += escaparJson(descreverProximoPasso()); json += "\"";
+  json += ",\"bombaEmTeste\":\""; json += (bombaEmTesteManual ? escaparJson(bombaEmTesteManual->nome) : String("")); json += "\"";
+  json += ",\"segundosTesteRestantes\":";
+  if (bombaEmTesteManual) {
+    unsigned long decorrido = millis() - instanteInicioTesteManualMs;
+    unsigned long restante = (decorrido >= TEMPO_TESTE_MANUAL_MS) ? 0 : (TEMPO_TESTE_MANUAL_MS - decorrido + 999) / 1000;
+    json += String(restante);
+  } else json += "0";
+  json += ",\"eventos\":[";
+  for (int i = 0; i < quantidadeEventosWeb; i++) {
+    int idx = (indiceEventoWeb - 1 - i + QUANTIDADE_EVENTOS_WEB) % QUANTIDADE_EVENTOS_WEB;
+    if (i) json += ",";
+    json += "\""; json += escaparJson(eventosWeb[idx]); json += "\"";
+  }
+  json += "]}";
+  servidorWeb.send(200, "application/json; charset=utf-8", json);
+}
+
+void tratarApiComando() {
+  if (!servidorWeb.hasArg("cmd")) {
+    servidorWeb.send(400, "application/json", "{\"ok\":false,\"erro\":\"Comando ausente\"}");
+    return;
+  }
+  String cmd = servidorWeb.arg("cmd");
+  if (cmd.length() != 1) {
+    servidorWeb.send(400, "application/json", "{\"ok\":false,\"erro\":\"Comando inválido\"}");
+    return;
+  }
+  char tecla = cmd[0];
+  const char* permitidos = "102asdxpPiI?";
+  bool permitido = false;
+  for (const char* p = permitidos; *p; ++p) if (*p == tecla) permitido = true;
+  if (!permitido) {
+    servidorWeb.send(400, "application/json", "{\"ok\":false,\"erro\":\"Comando não permitido\"}");
+    return;
+  }
+  tratarComando(tecla);
+  servidorWeb.send(200, "application/json", "{\"ok\":true}");
+}
+
+void iniciarServidorWeb() {
+  WiFi.mode(WIFI_AP);
+  bool iniciou = WiFi.softAP("bebedouro-gatos", "bebedouro123");
+  if (iniciou) {
+    Serial.println("Wi-Fi do bebedouro iniciado.");
+    Serial.print("Rede: bebedouro-gatos | IP da página: http://");
+    Serial.println(WiFi.softAPIP());
+  } else {
+    Serial.println("ERRO: não foi possível iniciar o ponto de acesso Wi-Fi.");
+  }
+  servidorWeb.on("/", HTTP_GET, tratarPaginaInicial);
+  servidorWeb.on("/api/status", HTTP_GET, tratarApiStatus);
+  servidorWeb.on("/api/comando", HTTP_POST, tratarApiComando);
+  servidorWeb.onNotFound([]() { servidorWeb.send(404, "text/plain", "Página não encontrada"); });
+  servidorWeb.begin();
 }
