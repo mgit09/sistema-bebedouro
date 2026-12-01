@@ -1,0 +1,749 @@
+
+======================================================================
+LÓGICA DO ESP32 — BEBEDOURO AUTOMATIZADO PARA GATOS
+DOCUMENTAÇÃO ATUALIZADA COM BASE NO FIRMWARE DE 01/12/2026
+======================================================================
+
+1. RESUMO DO SISTEMA
+----------------------------------------------------------------------
+
+O ESP32 controla a automação do bebedouro, lê os sensores, comanda três
+bombas e disponibiliza uma interface web por Wi-Fi.
+
+Componentes principais:
+- r1: reservatório de água limpa.
+- r2: reservatório de água suja.
+- bebedouro: recipiente no qual o gato bebe.
+- bomba1: envia água limpa de r1 para o bebedouro.
+- bomba2: envia água do bebedouro para r2.
+- bomba3: circula a água do bebedouro.
+- Sensores: quatro boias de nível, sensor ultrassônico de presença, 
+  sensor de TDS e sensor de pH.
+
+Funcionamento geral:
+- Circulação: com o gato presente por 3 s, a bomba3 liga. Desliga
+  quando o gato fica ausente por 3 s ou quando o bebedouro chega ao mínimo.
+- Reposição: no modo NORMAL, se o bebedouro chega ao mínimo, a bomba1
+  repõe água limpa até o nível máximo. Também abastece durante o estado
+  REABASTECENDO.
+- Qualidade: TDS e pH são medidos quando há condições adequadas. TDS
+  sempre participa da decisão de troca; o pH é lido, mas não participa
+  por padrão. O usuário pode habilitar sua participação com o comando p.
+- Troca: NORMAL -> AGUARDANDO -> DESCARTANDO -> REABASTECENDO -> NORMAL.
+  O descarte só ocorre com o gato ausente, espaço em r2 e água acima do
+  mínimo no bebedouro.
+- Segurança: nunca mais de uma bomba pode ficar ligada simultaneamente.
+  Cada bomba também possui limite de tempo contínuo e pausa forçada.
+- Modos de operação: NORMAL, ESTADO MORTO e MANUAL.
+- Simulação: cada um dos sete sensores pode usar leitura real ou simulada,
+  independentemente dos demais.
+- Interface: Monitor Serial e página web local hospedada pelo próprio ESP32.
+
+IMPORTANTE:
+O ESP32 inicia sempre no ESTADO MORTO. Nenhuma bomba liga até o usuário
+enviar o comando 1 ou selecionar NORMAL na página web.
+
+Esta documentação descreve o que está implementado no arquivo
+placa_principal_sozinha.ino e na página pagina_bebedouro.h. Não deve ser
+interpretada como especificação de funções que não existem nesse firmware.
+
+
+2. COMPONENTES, IDENTIFICAÇÃO E PINAGEM
+----------------------------------------------------------------------
+
+COMPONENTE                                      IDENTIFICAÇÃO / GPIO
+Reservatório de água limpa                     r1
+Reservatório de água suja                      r2
+Bebedouro                                      bebedouro
+
+Bomba1 — reposição de água limpa               bomba1 / GPIO25
+Bomba2 — descarte de água suja                 bomba2 / GPIO26
+Bomba3 — circulação                            bomba3 / GPIO27
+
+Boia de nível mínimo de r1                     snivel_agua_limpa / GPIO21
+Boia de nível máximo de r2                     snivel_agua_suja / GPIO23
+Boia de nível máximo do bebedouro              snivel_beb_max / GPIO18
+Boia de nível mínimo do bebedouro              snivel_beb_min / GPIO19
+
+Sensor ultrassônico de presença — TRIG         GPIO32
+Sensor ultrassônico de presença — ECHO         GPIO33
+Sensor TDS                                     stds / GPIO34
+Sensor de pH                                   sph / GPIO36
+
+Os pinos analógicos utilizados são ADC1.
+O acionamento dos MOSFETs das bombas é feito em nível lógico HIGH.
+As boias usam, por padrão, INPUT_PULLUP e consideram LOW como sinal
+presente (contato fechado).
+
+
+3. CONVENÇÕES DAS BOIAS
+----------------------------------------------------------------------
+
+Todas as boias seguem a convenção:
+- SINAL PRESENTE = contato fechado = condição de nível atingido.
+- SEM SINAL = contato aberto = condição de nível não atingido.
+
+Boias de mínimo:
+- snivel_agua_limpa: sinal presente significa reservatório r1 no mínimo.
+- snivel_beb_min: sinal presente significa bebedouro no mínimo.
+
+Boias de máximo:
+- snivel_agua_suja: sinal presente significa reservatório r2 cheio.
+- snivel_beb_max: sinal presente significa bebedouro cheio.
+
+As duas boias do bebedouro determinam três níveis válidos:
+snivel_beb_min   snivel_beb_max   Situação
+ABERTA           ABERTA           nível intermediário
+FECHADA          ABERTA           nível mínimo
+ABERTA           FECHADA          bebedouro cheio
+FECHADA          FECHADA          INCOERENTE — erro de leitura/configuração
+
+Quando as duas boias do bebedouro estão fechadas:
+- O firmware registra um evento de erro.
+- Todas as bombas são desligadas.
+- Nenhuma bomba pode ser ligada enquanto a condição persistir.
+
+Leitura física das boias:
+- O sinal precisa permanecer estável por 1 segundo para ser aceito.
+- Padrão: contato fechado produz nível LOW, com INPUT_PULLUP.
+- O comando i inverte a lógica entre sinal em LOW e sinal em HIGH.
+
+Leitura simulada:
+- A boia simulada não utiliza o GPIO físico.
+- A alteração simulada é aplicada imediatamente, sem o filtro de 1 s.
+
+
+4. MODOS DE OPERAÇÃO
+----------------------------------------------------------------------
+
+4.1 ESTADO MORTO
+----------------
+É o modo inicial após ligar ou reiniciar o ESP32.
+
+- Todas as bombas ficam desligadas.
+- A lógica automática de controle das bombas fica parada.
+- Os sensores continuam sendo lidos.
+- O Monitor Serial continua exibindo o estado dos sensores.
+- A página web continua disponível.
+- As configurações de sensores simulados e a opção de participação do pH
+  podem ser alteradas.
+
+Comando: 0
+
+4.2 NORMAL
+----------
+- A lógica automática de circulação, reposição e troca de água fica ativa.
+- As condições dos sensores podem ligar e desligar as bombas.
+- A proteção de tempo máximo das bombas permanece ativa.
+
+Comando: 1
+
+Sempre que o comando 1 é enviado, o sistema reinicia a sequência lógica:
+- desliga todas as bombas;
+- sai do modo manual;
+- define ESTADO_TROCA = NORMAL;
+- zera a análise de qualidade ruim;
+- desativa o bloqueio pós-troca;
+- libera as pausas forçadas das bombas;
+- inicia o funcionamento automático.
+
+4.3 MANUAL
+----------
+- A lógica automática fica totalmente suspensa.
+- Os sensores continuam sendo lidos e exibidos.
+- É possível testar uma bomba por vez.
+- Cada acionamento manual dura 5 segundos e desliga automaticamente.
+- A tecla da própria bomba ativa também cancela o teste antes dos 5 s.
+- Se outra bomba estiver ligada, um novo acionamento é recusado.
+- O comando x desliga todas as bombas imediatamente.
+- A proteção de tempo máximo das bombas continua ativa.
+
+Comando: 2
+
+Comandos disponíveis somente no modo MANUAL:
+a = testar bomba1 por 5 s
+s = testar bomba2 por 5 s
+d = testar bomba3 por 5 s
+x = desligar todas as bombas
+
+Para sair do modo MANUAL:
+- comando 1: entrar em NORMAL;
+- comando 0: entrar no ESTADO MORTO.
+
+A configuração de simulação dos sensores é independente dos três modos.
+
+
+5. SIMULAÇÃO INDIVIDUAL DOS SENSORES
+----------------------------------------------------------------------
+
+Cada sensor pode ser configurado separadamente como REAL ou SIMULADO.
+É permitido misturar sensores reais e simulados ou simular todos.
+
+Sensores que podem ser simulados:
+1. TDS
+2. pH
+3. Presença do gato (distância ultrassônica)
+4. Boia do bebedouro mínimo
+5. Boia do bebedouro máximo
+6. Boia de água suja cheia
+7. Boia de água limpa no mínimo
+
+Comportamento:
+- REAL: o ESP32 usa a leitura do pino físico.
+- SIMULADO: o ESP32 usa o valor informado pelo usuário e ignora o
+  respectivo sinal físico.
+- Os valores simulados são usados pelo restante da lógica como valores
+  dos sensores.
+- A simulação não cria um quarto modo de operação.
+- A simulação não desativa automaticamente a automação: em NORMAL, uma
+  leitura simulada pode provocar acionamento real de uma bomba.
+- Todas as simulações começam DESATIVADAS após reiniciar o ESP32.
+- Os valores simulados configurados são mantidos em variáveis durante a
+  execução, mas não são gravados em memória permanente.
+
+Valores simulados padrão:
+- TDS: 80 ppm.
+- pH: 7,20.
+- Distância do gato: 400 cm (ausente).
+- Boias: abertas / sem sinal.
+
+Faixas aceitas:
+- TDS: 0 a 5000 ppm.
+- pH: 0 a 14.
+- Distância do gato: 0 a 400 cm.
+- Boias: 1 ou 0.
+
+Presença simulada:
+- Distância menor que 30 cm = gato PRESENTE.
+- Distância igual ou maior que 30 cm = gato AUSENTE.
+- A mudança de presença simulada é imediata; não utiliza o filtro de
+  três leituras do sensor ultrassônico físico.
+
+Boias simuladas:
+- 1 = FECHADA / com sinal / condição atingida.
+- 0 = ABERTA / sem sinal / condição não atingida.
+- A mudança simulada é imediata; não utiliza o filtro físico de 1 s.
+
+TDS e pH simulados:
+- O valor simulado permanece disponível continuamente.
+- Diferentemente da leitura física, não depende de a sonda estar submersa.
+- Os valores simulados continuam válidos mesmo com o bebedouro no mínimo
+  ou durante o bloqueio pós-troca.
+- A lógica de decisão de troca ainda exige que LEITURA_PERMITIDA esteja
+  verdadeira para iniciar/confirmar a análise de qualidade ruim.
+
+COMANDOS DE SIMULAÇÃO PELO MONITOR SERIAL
+-----------------------------------------
+Os comandos abaixo são linhas completas. Digitar a linha e pressionar
+Enter. O Monitor Serial deve estar em 115200 baud.
+
+Ativar ou desativar simulação:
+@sim tds on
+@sim tds off
+@sim ph on
+@sim ph off
+@sim gato on
+@sim gato off
+@sim bebmin on
+@sim bebmin off
+@sim bebmax on
+@sim bebmax off
+@sim aguasuja on
+@sim aguasuja off
+@sim agualimpa on
+@sim agualimpa off
+
+Definir valores simulados:
+@valor tds 150
+@valor ph 7.2
+@valor gato 10
+@valor bebmin 1
+@valor bebmax 0
+@valor aguasuja 1
+@valor agualimpa 0
+
+Para as boias, 1 significa fechada e 0 significa aberta.
+O comando @valor atualiza o valor armazenado. Se o sensor estiver REAL,
+o valor fica preparado para quando a simulação for ativada.
+
+A interface web possui o painel “Sensores reais / simulados”, com
+seleção REAL/SIMULADO, campo de valor e botão Aplicar para cada sensor.
+
+ATENÇÃO:
+Se o sistema estiver em NORMAL, valores simulados também comandam a
+automação e podem ligar bombas reais. Nos primeiros testes, mantenha as
+bombas desconectadas ou use o ESTADO MORTO/MANUAL conforme o objetivo.
+
+
+6. VARIÁVEIS IMPORTANTES
+----------------------------------------------------------------------
+
+ESTADO_TROCA
+- NORMAL: não há troca solicitada.
+- AGUARDANDO: qualidade ruim confirmada; aguardando condições para
+  começar o descarte.
+- DESCARTANDO: bomba2 está retirando água do bebedouro, ou o descarte
+  está temporariamente parado por falta de espaço em r2.
+- REABASTECENDO: descarte terminou; bomba1 repõe água limpa.
+
+LEITURA_PERMITIDA
+É verdadeira quando, simultaneamente:
+- o bebedouro está acima do nível mínimo;
+- não há bloqueio pós-troca;
+- o gato está ausente;
+- todas as bombas estão desligadas há pelo menos 5 segundos.
+
+BLOQUEIO_POS_TROCA
+- Fica ativo por 15 segundos após o bebedouro atingir o nível máximo ao
+  final do reabastecimento.
+- Impede que a lógica de qualidade use leituras durante a estabilização.
+- Ao terminar, as medições físicas podem voltar a ocorrer.
+
+QUALIDADE_RUIM_EM_ANALISE
+- Indica que TDS ou pH (quando habilitado) está fora dos limites.
+- A condição precisa persistir por 6 segundos para gerar AGUARDANDO.
+- Se a qualidade voltar ao normal antes da confirmação, a contagem é
+  zerada.
+
+PH_PARTICIPA_DA_DECISAO
+- Padrão: falso / DESLIGADO.
+- Quando desligado, o pH continua sendo lido e exibido, mas não provoca
+  troca de água.
+- Quando ligado, pH abaixo de 6,0 ou acima de 8,5 também pode provocar
+  troca.
+- Alternado pelo comando p ou pelo botão da página web.
+
+FALHA
+- Não existe, nesta versão do firmware, um estado de falha permanente
+  que exija reiniciar o ESP32.
+- A proteção das bombas é feita por desligamento e pausa forçada
+  temporária, descrita na seção 10.
+
+
+7. PARÂMETROS DO FIRMWARE
+----------------------------------------------------------------------
+
+Parâmetro                                      Valor implementado
+Limite de TDS                                  130 ppm
+pH mínimo aceitável                            6,0
+pH máximo aceitável                            8,5
+Participação do pH na decisão                  DESLIGADA por padrão
+Temperatura fixa para cálculo do TDS           22 °C
+Distância máxima para presença                 menor que 30 cm
+Distância usada quando não há eco              400 cm
+Tempo limite de eco do ultrassônico            25 ms
+Intervalo de leitura do ultrassônico           100 ms
+Leituras físicas consecutivas para presença   3
+Presença antes de ligar circulação             3 s
+Ausência antes de desligar circulação          3 s
+Ausência antes de liberar descarte             5 s
+Bombas desligadas antes de medir qualidade     5 s
+Confirmação de qualidade ruim                  6 s
+Bloqueio após troca                            15 s
+Intervalo entre medições de qualidade          1 s
+Estabilidade exigida das boias físicas         1 s
+Tempo máximo contínuo da bomba1                20 s
+Tempo máximo contínuo da bomba2                20 s
+Tempo máximo contínuo da bomba3                30 s
+Pausa forçada após atingir tempo máximo        7 s
+Duração de cada teste manual                   5 s
+Amostras por leitura analógica                 20
+Amostras descartadas em cada extremo           4
+Amostras usadas na média                       12
+Pausa entre amostras analógicas                10 ms
+Intervalo do resumo no Monitor Serial          3 s
+
+OBSERVAÇÃO:
+Estes são os valores definidos nas constantes da versão atual do .ino.
+Eles substituem os valores que constavam na documentação anterior.
+
+
+8. LÓGICA AUTOMÁTICA DO SISTEMA
+----------------------------------------------------------------------
+
+C1 — ALERTA DE NÍVEL BAIXO EM r1
+--------------------------------
+Condição:
+- snivel_agua_limpa com sinal = reservatório de água limpa no mínimo.
+
+Efeito no firmware:
+- A condição é exibida no Monitor Serial e na página web.
+- A bomba1 não pode ligar enquanto o reservatório de água limpa estiver
+  no mínimo.
+
+Quando a boia deixa de indicar mínimo:
+- A bomba1 volta a poder ser acionada se as demais condições permitirem.
+
+Nesta versão do firmware, não há acionamento de LED ou buzzer para este
+aviso.
+
+C2 — ALERTA DE r2 CHEIO
+-----------------------
+Condição:
+- snivel_agua_suja com sinal = reservatório de água suja cheio.
+
+Efeito no firmware:
+- A condição é exibida no Monitor Serial e na página web.
+- A bomba2 não pode ligar enquanto r2 estiver cheio.
+- Se a bomba2 já estiver ligada, é desligada.
+
+Quando a boia deixa de indicar cheio:
+- O descarte pode ser retomado automaticamente se as demais condições
+  continuarem satisfeitas.
+
+Nesta versão do firmware, não há acionamento de LED ou buzzer para este
+aviso.
+
+C3 — DETECTAR QUALIDADE RUIM E SOLICITAR TROCA
+---------------------------------------------
+Condições:
+- ESTADO_TROCA = NORMAL;
+- LEITURA_PERMITIDA = verdadeira;
+- TDS > 130 ppm OU pH fora da faixa, se o pH estiver habilitado;
+- a condição ruim persiste por pelo menos 6 segundos.
+
+Ações:
+- ESTADO_TROCA passa para AGUARDANDO.
+- Um evento é registrado no Monitor Serial e no histórico da página web.
+
+Regras:
+- TDS sempre participa da decisão.
+- pH só participa se PH_PARTICIPA_DA_DECISAO estiver ativado.
+- Com pH desativado, ele continua sendo medido e mostrado.
+- Se a qualidade voltar ao normal antes da confirmação, a análise é
+  zerada.
+- A decisão utiliza os últimos valores válidos de TDS e pH.
+- A medição física não é considerada válida quando o bebedouro está no
+  mínimo.
+- Valores simulados permanecem válidos, mas a confirmação da troca
+  continua condicionada a LEITURA_PERMITIDA.
+
+C4 — REPOSIÇÃO DE ÁGUA LIMPA (bomba1)
+------------------------------------
+A bomba1 pode ligar quando:
+- ESTADO_TROCA = NORMAL e o bebedouro está no mínimo; OU
+- ESTADO_TROCA = REABASTECENDO e o bebedouro ainda não está cheio;
+E
+- r1 não está no mínimo;
+- bomba2 está desligada;
+- bomba3 está desligada;
+- a bomba1 não está em pausa forçada.
+
+A bomba1 desliga quando:
+- o bebedouro atinge o máximo; OU
+- r1 chega ao mínimo.
+
+C5 — CIRCULAÇÃO DE ÁGUA (bomba3)
+--------------------------------
+A bomba3 pode ligar quando:
+- ESTADO_TROCA = NORMAL;
+- bebedouro acima do mínimo;
+- gato presente continuamente por pelo menos 3 segundos;
+- bomba1 desligada;
+- bomba2 desligada;
+- bomba3 não está em pausa forçada.
+
+A bomba3 desliga quando:
+- o gato fica ausente continuamente por pelo menos 3 segundos; OU
+- o bebedouro chega ao mínimo.
+
+C6 — DESCARTE DE ÁGUA SUJA (bomba2)
+-----------------------------------
+A bomba2 pode ligar quando:
+- ESTADO_TROCA = AGUARDANDO ou DESCARTANDO;
+- bebedouro acima do mínimo;
+- r2 não está cheio;
+- gato ausente continuamente por pelo menos 5 segundos;
+- bomba1 desligada;
+- bomba3 desligada;
+- bomba2 não está em pausa forçada.
+
+Ao ligar:
+- bomba2 envia água do bebedouro para r2;
+- ESTADO_TROCA passa para DESCARTANDO.
+
+A bomba2 desliga quando:
+- r2 fica cheio; OU
+- o bebedouro chega ao mínimo.
+
+Se r2 encher durante o descarte:
+- a bomba2 para;
+- ESTADO_TROCA permanece DESCARTANDO;
+- quando r2 deixar de estar cheio, o descarte pode ser retomado
+  automaticamente, desde que as demais condições continuem válidas.
+
+C7 — FINALIZAR DESCARTE E INICIAR REABASTECIMENTO
+-------------------------------------------------
+Condição:
+- ESTADO_TROCA = AGUARDANDO ou DESCARTANDO;
+- bebedouro chega ao mínimo.
+
+Ação:
+- ESTADO_TROCA passa para REABASTECENDO.
+
+Esta regra também cobre o caso em que o bebedouro já chega ao mínimo
+antes de a bomba2 iniciar o descarte.
+
+C8 — FINALIZAR REABASTECIMENTO
+------------------------------
+Condição:
+- ESTADO_TROCA = REABASTECENDO;
+- boia de máximo do bebedouro indica cheio.
+
+Ações:
+- ESTADO_TROCA volta para NORMAL.
+- Ativa BLOQUEIO_POS_TROCA por 15 segundos.
+- Invalida os valores anteriores de TDS e pH.
+- A medição física aguarda o fim do bloqueio e as demais condições.
+
+Observação sobre simulação:
+- TDS e pH simulados são reaplicados continuamente e permanecem válidos.
+- Mesmo assim, a decisão de qualidade continua respeitando
+  LEITURA_PERMITIDA, que fica falsa durante o bloqueio pós-troca.
+
+C9 — PROTEÇÃO CONTRA TEMPO EXCESSIVO DE BOMBA LIGADA
+----------------------------------------------------
+Limites de funcionamento contínuo:
+- bomba1: 20 segundos;
+- bomba2: 20 segundos;
+- bomba3: 30 segundos.
+
+Quando uma bomba ultrapassa seu limite:
+- a bomba é desligada;
+- entra em pausa forçada por 7 segundos;
+- é registrado um evento;
+- depois da pausa, a lógica pode ligar a bomba novamente se as condições
+  ainda permitirem.
+
+Não existe travamento permanente do sistema nem necessidade de reiniciar
+o ESP32 para liberar a bomba.
+
+C10 — MEDIÇÃO DE TDS E pH
+-------------------------
+As medições físicas só ocorrem quando LEITURA_PERMITIDA é verdadeira.
+
+Condições para LEITURA_PERMITIDA:
+- bebedouro acima do mínimo;
+- gato ausente;
+- todas as bombas desligadas há pelo menos 5 segundos;
+- bloqueio pós-troca inativo.
+
+Medição:
+- São coletadas 20 amostras por leitura analógica.
+- As 4 menores e as 4 maiores são descartadas.
+- A média das 12 amostras restantes é usada.
+- TDS e pH físicos são medidos alternadamente, em intervalos de 1 s,
+  para reduzir interferência entre as sondas.
+- Se um dos sensores estiver simulado, ele não ocupa o turno de leitura;
+  o sensor físico restante pode ser medido em cada intervalo.
+- Se ambos estiverem simulados, não há leitura analógica de TDS ou pH.
+
+Cálculo do pH:
+- Calibração linear de dois pontos:
+  pH 7,20 a 2,622 V e pH 6,20 a 2,688 V.
+- Inclinação: -15,04.
+- Deslocamento: 46,63.
+- Fórmula: pH = -15,04 × tensão + 46,63.
+
+Cálculo do TDS:
+- Utiliza a fórmula do módulo TDS Meter V1.0.
+- Compensação de temperatura fixa em 22 °C.
+- Não existe sensor de temperatura sendo lido pelo firmware.
+
+Validade:
+- Quando o bebedouro chega ao mínimo, as leituras físicas de TDS e pH
+  passam a “sem leitura”.
+- Os valores simulados permanecem válidos mesmo no mínimo.
+- Após o fim do reabastecimento, os valores físicos antigos são
+  invalidados.
+
+C11 — LEITURA DO SENSOR DE PRESENÇA
+-----------------------------------
+Sensor físico:
+- O ultrassônico é disparado a cada 100 ms.
+- Distância menor que 30 cm = gato presente.
+- Distância igual ou maior que 30 cm = gato ausente.
+- São exigidas 3 leituras consecutivas indicando mudança para confirmar
+  a nova condição.
+- Quando não há eco, o firmware assume 400 cm.
+
+Sensor simulado:
+- Usa a distância definida pelo usuário.
+- Menor que 30 cm = presente; 30 cm ou mais = ausente.
+- A mudança simulada é imediata, sem aguardar três leituras.
+
+
+9. INTERTRAVAMENTO DAS BOMBAS
+----------------------------------------------------------------------
+
+A função central de acionamento impede que uma bomba ligue se qualquer
+outra já estiver ligada.
+
+Consequências:
+- Nunca devem existir duas bombas ligadas simultaneamente.
+- A lógica automática também verifica as outras bombas antes de iniciar
+  cada operação.
+- O modo MANUAL aplica a mesma restrição.
+- Se o usuário tentar ligar outra bomba durante um teste manual, o
+  comando é recusado.
+- O usuário pode pressionar x para desligar todas as bombas no modo
+  MANUAL.
+
+O intertravamento é uma proteção adicional; não substitui a conferência
+elétrica dos MOSFETs, fontes e bombas.
+
+
+10. MONITOR SERIAL E COMANDOS
+----------------------------------------------------------------------
+
+Configuração:
+- Velocidade: 115200 baud.
+- Qualquer final de linha é aceito para os comandos de uma tecla.
+- Comandos de simulação são enviados como linha completa e finalizados
+  com Enter.
+
+Comandos de uma tecla:
+1 = iniciar modo NORMAL
+0 = entrar no ESTADO MORTO
+2 = entrar no MODO MANUAL
+a = testar bomba1 por 5 s (somente MANUAL)
+s = testar bomba2 por 5 s (somente MANUAL)
+d = testar bomba3 por 5 s (somente MANUAL)
+x = desligar todas as bombas (somente MANUAL)
+p = alternar participação do pH na decisão de troca
+i = inverter a lógica elétrica das boias
+m = pausar/retomar as mensagens periódicas do terminal
+? = mostrar ajuda e comandos
+
+O comando m afeta somente a impressão no Monitor Serial. Não pausa a
+leitura dos sensores, a lógica, as bombas ou a página web.
+
+O resumo do Monitor Serial é exibido a cada 3 segundos e apresenta:
+- modo atual e estado da troca;
+- estado das três bombas;
+- nível do bebedouro;
+- estado das boias e indicação REAL/SIMULADA;
+- presença do gato e distância;
+- valores de TDS e pH e indicação REAL/SIMULADO;
+- participação do pH na decisão;
+- permissão ou motivo de bloqueio da medição;
+- próximo passo esperado.
+
+Os eventos também são registrados no histórico da página web.
+
+
+11. PÁGINA WEB E WI-FI
+----------------------------------------------------------------------
+
+O ESP32 cria uma rede Wi-Fi própria (ponto de acesso):
+- SSID: bebedouro-gatos
+- Senha: bebedouro123
+- Endereço padrão da página: http://192.168.4.1
+
+O endereço IP efetivo também é exibido no Monitor Serial durante a
+inicialização. Se necessário, utilizar o endereço mostrado ali.
+
+A página web permite:
+- visualizar o modo NORMAL, MORTO ou MANUAL;
+- visualizar o estado da troca;
+- visualizar o estado das três bombas;
+- visualizar as boias, o nível do bebedouro e a presença do gato;
+- visualizar TDS, pH e a condição de qualidade;
+- visualizar o motivo pelo qual a medição de qualidade está bloqueada;
+- visualizar o próximo passo esperado;
+- visualizar eventos recentes;
+- iniciar NORMAL, entrar em MORTO ou MANUAL;
+- testar as bombas no modo MANUAL;
+- desligar todas as bombas no modo MANUAL;
+- alternar a participação do pH;
+- inverter a lógica das boias;
+- configurar cada sensor como REAL ou SIMULADO;
+- informar e aplicar valores simulados.
+
+A página atualiza as informações de status automaticamente a cada
+3 segundos, sem recarregar a página inteira.
+
+A página web é servida pelo próprio ESP32. Não é necessário conectar o
+ESP32 ao roteador doméstico nem manter o cabo USB ligado ao computador.
+O computador ou celular deve se conectar à rede Wi-Fi do bebedouro.
+
+
+12. INICIALIZAÇÃO E SEQUÊNCIA DE USO
+----------------------------------------------------------------------
+
+Ao ligar ou reiniciar:
+1. O ESP32 inicia o Monitor Serial em 115200 baud.
+2. Tenta iniciar o ponto de acesso Wi-Fi.
+3. Configura as saídas das bombas inicialmente desligadas.
+4. Configura as entradas das boias.
+5. Configura os pinos do ultrassônico e a resolução/atenuação do ADC.
+6. Exibe o motivo do último reinício, a leitura bruta inicial das boias
+   e a lista de comandos.
+7. Permanece no ESTADO MORTO.
+
+Antes de iniciar a automação:
+- conferir as boias e a lógica elétrica;
+- conferir os valores dos sensores;
+- conferir se os sensores desejados estão em REAL ou SIMULADO;
+- conferir a participação do pH;
+- conferir se as bombas estão em condições seguras para teste.
+
+Depois das verificações:
+- enviar 1 pelo Monitor Serial ou selecionar NORMAL na página web.
+
+Para testes individuais de bomba:
+- enviar 2 ou selecionar MANUAL;
+- acionar a bomba desejada;
+- aguardar o desligamento automático após 5 segundos, ou cancelar antes;
+- enviar 1 para voltar ao NORMAL ou 0 para voltar ao ESTADO MORTO.
+
+
+13. FUNÇÕES QUE NÃO ESTÃO IMPLEMENTADAS NESTA VERSÃO
+----------------------------------------------------------------------
+
+A documentação anterior descrevia itens associados a uma placa 3
+(MSP430), incluindo:
+- 11 LEDs;
+- buzzer;
+- display de 7 segmentos;
+- comunicação UART do ESP32 para a placa 3;
+- mensagens periódicas no formato $B,...
+
+Esses recursos NÃO estão implementados no arquivo
+placa_principal_sozinha.ino desta versão. O firmware atual controla as
+bombas, lê os sensores, envia informações pelo Monitor Serial e fornece
+a interface web pelo Wi-Fi.
+
+Portanto, não considerar nesta versão:
+- LEDs físicos de indicação;
+- padrões de buzzer;
+- display de 7 segmentos;
+- protocolo UART com a placa 3;
+- estado FALHA permanente com LED vermelho piscando.
+
+Também não há sensor de turbidez nem sensor físico de temperatura no
+firmware atual. A qualidade usa TDS e, opcionalmente, pH. A temperatura
+de 22 °C é apenas um valor fixo usado na compensação do cálculo de TDS.
+
+
+14. PRINCIPAIS DIFERENÇAS EM RELAÇÃO À DOCUMENTAÇÃO ANTIGA
+----------------------------------------------------------------------
+
+- Limite de TDS atualizado de 120 para 130 ppm.
+- Circulação: presença e ausência passaram a 3 segundos.
+- Ausência para liberar descarte: 5 segundos.
+- Tempo mínimo com bombas desligadas para medir: 5 segundos.
+- Confirmação de qualidade ruim: 6 segundos.
+- Bloqueio pós-troca: 15 segundos.
+- Intervalo entre medições de TDS/pH: 1 segundo.
+- Filtro de estabilidade das boias físicas: 1 segundo.
+- Limites contínuos das bombas: 20 s, 20 s e 30 s.
+- Proteção das bombas agora desliga a bomba e aplica pausa forçada de
+  7 segundos; não cria falha permanente.
+- Foi incluído o MODO MANUAL, com testes individuais de 5 segundos.
+- Foi incluído intertravamento central para impedir duas bombas ligadas.
+- Foi incluída simulação individual dos sete sensores.
+- Foi incluída a interface web hospedada pelo próprio ESP32.
+- O pH não participa da decisão por padrão, mas pode ser habilitado.
+- O firmware atual não implementa LEDs, buzzer, display nem UART para
+  uma placa externa.
