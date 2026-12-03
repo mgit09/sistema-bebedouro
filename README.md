@@ -38,13 +38,13 @@ O resumo da pinagem do ESP32 em [`docs/pinagem_esp32.txt`](docs/pinagem_esp32.tx
 ```
 sistema-bebedouro/
 │
-├── .vscode/                            # Configurações Latex Workshop
-│   └── settings.json
+├── .vscode/
+│   └── settings.json                   # Configurações Latex Workshop
 │
-├── docs/                               # Documentação do projeto
-│   ├── pinagem_esp32.txt
-│   ├── logica_esp.ods
-│   └── modelagem/                      # Diagramas Visual Paradigm
+├── docs/
+│   ├── logica_esp32.txt                # Lógica completa do ESP implementada no bebedouro.ino
+│   ├── pinagem_esp32.txt               # Pinagem do ESP32 DEVKIT C
+│   └── roteiro_testes.txt              # Roteiro de testes para o bebedouro.ino
 │
 ├── firmware/
 │   ├── bebedouro/                      # Implementação do sistema completo
@@ -76,6 +76,12 @@ Os códigos (`.ino`) foram feitos e testados na **Arduino IDE**.
 
 1. Com o código `bebedouro/bebedouro.ino` no ESP, conecte a rede Wi-Fi criada (nome `bebedouro-gatos`).
 2. Abra o link `http://192.168.4.1` no navegador.
+
+<p align="center">
+  <img src="latex/imagens/fotos/print_pagina_web.png" alt="Página web" width="600">
+  <br>
+  <sub>Página web do sistema para monitoramento e testes.</sub>
+</p>
 
 ## Como compilar o relatório LaTeX
 
