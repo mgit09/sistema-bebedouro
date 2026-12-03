@@ -1,5 +1,6 @@
-ROTEIRO DE TESTE: CENÁRIO 1 (ESP32 NO NOTEBOOK)
-Sketch: cenario1_logica.ino / placa_principal_sozinha.txt
+ROTEIRO DE TESTE
+
+Sketch: firmware/bebedouro/bebedouro.ino
 Monitor Serial em 115200 baud
 
 LEGENDA
