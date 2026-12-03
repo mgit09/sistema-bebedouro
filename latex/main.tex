@@ -1,0 +1,63 @@
+\documentclass[12pt,a4paper]{article}
+
+% Bibliotecas
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazilian]{babel}
+\usepackage[backend=biber,style=numeric]{biblatex}
+
+% Referências
+\addbibresource{referencias.bib}
+
+\usepackage{csquotes}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{geometry}
+\usepackage{enumitem}
+\usepackage{setspace}
+\usepackage{indentfirst}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{titlesec}
+\usepackage{hyperref}
+\usepackage{float}
+\usepackage{makecell}
+\usepackage{amssymb}
+\usepackage{booktabs}
+\usepackage{fancyhdr}
+
+% Margens
+\geometry{
+    left=1.5cm,
+    right=1.5cm,
+    top=3cm,
+    bottom=2.5cm
+}
+
+% Espaçamentos
+\setstretch{1}
+\setlength{\parindent}{1cm}
+\setlength{\parskip}{0.1cm}
+
+% Títulos
+\titleformat{\section}[hang]
+{\bfseries\Large}{\thesection.}{1em}{}
+
+\titleformat{\subsection}[hang]
+{\bfseries\large}{\thesubsection.}{1em}{}
+
+% Cabeçalho
+\pagestyle{fancy}
+\setlength{\headheight}{15pt}
+\fancyhead[L]{Bebedouro automatizado para gatos}
+\fancyhead[R]{2026/2}
+
+% Documento
+\begin{document}
+
+    \input{topicos/capa}
+    \input{topicos/sumario}
+    \input{topicos/corpo}
+    \printbibliography[title={Referências}]
+
+\end{document}

@@ -1,0 +1,798 @@
+% Comando auxiliar para as tabelas de teste (formato do enunciado)
+\newcommand{\tabelateste}[9]{%
+    \begin{table}[H]
+        \centering
+        \small
+        \begin{tabular}{p{3.6cm}p{13.4cm}}
+        \toprule
+        \textbf{Test ID} & \textbf{#1} \hfill \textbf{Overall result: #2} \\
+        \midrule
+        Descrição do teste & #3 \\
+        Requisito validado & #4 \\
+        Condições iniciais & #5 \\
+        Entradas do teste & #6 \\
+        Coleta de dados & #7 \\
+        Saídas do teste & #8 \\
+        Resultados esperados e critérios & #9 \\
+        \bottomrule
+    \end{tabular}
+}
+
+% =====================================================================
+\section{Introdução}
+    \label{sec:intro}
+
+    Gatos em ambientes coletivos, como abrigos e ONGs de proteção animal, dependem de água limpa disponível de forma contínua. Em locais com muitos animais, a água parada acumula pelos, poeira, insetos e detritos, e a limpeza manual frequente consome o tempo de voluntários que já atuam com recursos limitados. Além disso, gatos tendem a preferir água corrente, o que justifica um circuito de circulação com filtragem.
+
+    Este relatório documenta o desenvolvimento do \textbf{Bebedouro Automatizado para Gatos}, projeto da disciplina Laboratório de Sistemas 1 (Engenharia de Sistemas, UFMG, 2026/2), voltado à ONG SOS Gatinhos \cite{sos_gatinhos}. O sistema detecta a presença do animal, aciona a circulação de água, monitora a qualidade da água por sensores (TDS e pH), controla o nível de três recipientes e realiza o descarte e a renovação automáticos da água quando ela deixa de ser adequada ao consumo, sem contaminar o reservatório de água limpa. O projeto seguiu o ciclo de vida em cascata: engenharia de requisitos e arquitetura em SysML, implementação de três placas de circuito impresso e de firmware, verificação, integração e validação. O código, os esquemáticos e a documentação estão em repositório público \cite{projeto_bebedouro}, e uma demonstração do sistema em funcionamento está disponível em vídeo \cite{video_projeto}.
+
+% =====================================================================
+\section{Comunidade assistida}
+    \label{sec:comunidade}
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[height=2.2cm]{imagens/logo_ong_sos_gatinhos.png}
+        \caption{Logo da ONG SOS Gatinhos.}
+        \label{fig:logo-ong}
+    \end{figure}
+
+    O público atendido é composto por organizações de proteção animal e tutores que cuidam de muitos gatos ao mesmo tempo. A ONG SOS Gatinhos \cite{sos_gatinhos} é o caso de referência: organização dedicada ao resgate, acolhimento e cuidado de gatos, que atua em espaços compartilhados, muitas vezes com equipe reduzida e soluções improvisadas. Também compõem o público os protetores independentes, como um ex-presidente de ONG que hoje cuida de 15 gatos e 4 cães, com rotina intensa de manutenção.
+
+    Os principais problemas identificados junto a essa comunidade foram:
+    \begin{itemize}
+        \item \textbf{Contaminação da água:} pratos abertos acumulam pelos, insetos e fuligem, o que pede reservatórios fechados e de fácil higienização, com peças removíveis;
+        \item \textbf{Rotina manual e baixa autonomia:} a água precisa ser trocada todo dia, e como gatos preferem água corrente, a tarefa dificulta viagens ou períodos fora de casa;
+        \item \textbf{Falta de monitoramento:} em abrigos, não saber o nível da água ou se o animal está bebendo dificulta a reposição e o diagnóstico precoce de doenças.
+    \end{itemize}
+
+    O objetivo do projeto é, portanto, oferecer um bebedouro automatizado com água corrente, reservatórios protegidos e monitoramento de nível e de qualidade, reduzindo o trabalho diário dos cuidadores e garantindo hidratação segura. O requisito de autonomia foi dimensionado para cerca de 15 animais por, no mínimo, 48 horas sem reabastecimento, refletindo a realidade de ambientes com múltiplos gatos e de visitas esporádicas dos cuidadores.
+
+    Os atores identificados no diagrama de casos de uso são o \textbf{animal (gato)}, usuário final cuja aproximação aciona a circulação de água, e o \textbf{cuidador}, que abastece o reservatório, esvazia o reservatório de descarte, troca a mídia filtrante, higieniza as peças e acompanha os alertas do sistema.
+
+% =====================================================================
+\section{Engenharia de requisitos}
+    \label{sec:requisitos}
+
+    A definição e a análise de requisitos foram realizadas em SysML, com a ferramenta Visual Paradigm, nas aulas práticas. Os requisitos foram levantados junto à ONG, aos usuários e aos próprios desenvolvedores, e organizados em sete diagramas: funcionais, físicos, de qualidade, de performance, de ambiente, de interface e de recursos. Cada requisito traz identificador, fonte, tipo, método de verificação, risco e status. Seguindo a narrativa ``do todo para as partes'', cada subseção apresenta o objetivo do diagrama, destaca os requisitos mais importantes e indica o que aconteceu com eles na versão final.
+
+    \subsection{Requisitos funcionais}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=\textwidth]{imagens/diagramas/req-funcionais.png}
+            \caption{Diagrama de requisitos funcionais (RF01 a RF17).}
+            \label{fig:req-func}
+        \end{figure}
+
+        O diagrama da Figura~\ref{fig:req-func} descreve \emph{o que} o sistema deve fazer. Três partes organizam o conjunto. A primeira é a cadeia de qualidade da água: o monitoramento do TDS (RF16) e da turbidez (RF15) origina a avaliação da condição da água (RF14), que leva à identificação da necessidade de renovação (RF13) e ao descarte (RF12). A segunda é o bloqueio do descarte com o reservatório sujo cheio (RF10). A terceira é o monitoramento de níveis (RF08), do qual dependem a circulação (RF05), os alertas (RF07), o impedimento de circulação sem água (RF09), o bloqueio do descarte e a exibição de informações (RF17). A Tabela~\ref{tab:req-func} resume cada requisito e sua situação final.
+
+        \begin{table}[H]
+            \centering
+            \caption{Requisitos funcionais e situação na versão final.}
+            \label{tab:req-func}
+            \small
+            \begin{tabular}{p{1.5cm}p{5.0cm}p{1.4cm}>{\raggedright\arraybackslash}p{4.2cm}p{3.4cm}}
+            \toprule
+            \textbf{ID} & \textbf{Requisito} & \textbf{Prior.} & \textbf{Descrição resumida} & \textbf{Situação final} \\
+            \midrule
+            RF01 & Disponibilizar água & Baixa & Água para os animais beberem. & Atendido \\
+            RF02, RF11 & Armazenar água limpa/suja & Baixa & Reservatórios de água limpa e de descarte. & Atendido \\
+            RF03 & Permitir higienização & Alta & Partes em contato com a água removíveis. & Não verificado \\
+            RF04 & Filtrar água em circulação & Média & Filtragem física de detritos. & Atendido \\
+            RF05 & Controlar circulação & Alta & Bomba ligada após presença, mantida por período definido. & Atendido \\
+            RF06 & Detectar presença & Média & Detectar animal próximo à área de consumo. & Atendido \\
+            RF07 & Alertar níveis extremos & Baixa & Informar nível acima/abaixo do limite. & Parcial (página web) \\
+            RF08 & Monitorar níveis & Média & Níveis dos reservatórios. & Atendido \\
+            RF09 & Impedir circulação sem água & Média & Bloquear circulação com reservatório limpo abaixo do mínimo. & Atendido \\
+            RF10 & Bloquear descarte cheio & Alta & Impedir descarte com reservatório sujo cheio. & Atendido \\
+            RF12 & Realizar descarte & Alta & Direcionar água ao reservatório de descarte. & Atendido \\
+            RF13 & Identificar necessidade de renovação & Alta & Identificar quando trocar a água. & Atendido \\
+            RF14 & Avaliar condição da água & Alta & Comparar TDS e turbidez a valores pré-definidos. & Parcial (sem turbidez) \\
+            RF15 & Monitorar turbidez & Alta & Medir a turbidez da água. & Não atendido \\
+            RF16 & Monitorar TDS & Alta & Medir sólidos dissolvidos. & Atendido \\
+            RF17 & Exibir informações & Média & Apresentar informações do sistema. & Parcial (página web) \\
+            \bottomrule
+            \end{tabular}
+        \end{table}
+
+    \subsection{Requisitos físicos}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=0.5\textwidth]{imagens/diagramas/req-fisicos.png}
+            \caption{Diagrama de requisitos físicos (RPF01 a RPF05).}
+            \label{fig:req-fis}
+        \end{figure}
+
+        A Figura~\ref{fig:req-fis} apresenta os requisitos físicos do sistema, definindo os componentes e as características necessárias para sua construção. Esses requisitos são avaliados por meio de inspeção e contemplam:
+
+        \begin{itemize}
+            \item \textbf{RPF01 - Capacidade dos reservatórios:} reservatórios com capacidade adequada para o funcionamento do sistema.
+            \item \textbf{RPF02 - Tampa:} presença de tampa nos reservatórios.
+            \item \textbf{RPF03 - Acesso do animal:} disponibilização de uma área de acesso para o animal consumir a água.
+            \item \textbf{RPF04 - Remoção de componentes:} possibilidade de remover as partes que entram em contato com a água.
+            \item \textbf{RPF05 - Bomba de circulação:} presença de bomba para movimentar a água pelo sistema.
+        \end{itemize}
+
+        Na versão final, foram utilizados baldes com tampa como reservatórios, um recipiente menor como bebedouro e três mini bombas para realizar a circulação da água. Dessa forma, os requisitos RPF02, RPF03 e RPF05 foram contemplados.
+
+        Em relação aos demais requisitos, a capacidade dos reservatórios (RPF01) está associada à autonomia prevista de 48 horas, porém essa condição não foi submetida a ensaio. Já a possibilidade de remoção das partes em contato com a água (RPF04) também não foi verificada por meio de testes.
+
+    \subsection{Requisitos de qualidade}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=0.9\textwidth]{imagens/diagramas/req-qualidade.png}
+            \caption{Diagrama de requisitos de qualidade.}
+            \label{fig:req-qual}
+        \end{figure}
+
+        Os requisitos de qualidade (Figura~\ref{fig:req-qual}) tratam de como o sistema deve se comportar além da função: manter a qualidade da água, separar os circuitos de água limpa, de circulação e de descarte, funcionar de forma confiável, ter medições verificáveis e calibráveis, resistir à interação dos gatos, garantir bem-estar e aceitação, apresentar informações com clareza e facilitar a higienização. A parte mais importante é a separação dos circuitos, cujo caso de teste (TC-RQ02) é um dos três mínimos exigidos e foi executado. A confiabilidade foi tratada no firmware por intertravamentos entre as bombas, tempo máximo de operação e detecção de boias incoerentes.
+
+    % ---------------------------------------------------------
+    \subsection{Requisitos de performance}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=0.9\textwidth]{imagens/diagramas/req-performance.png}
+            \caption{Diagrama de requisitos de performance e seus casos de teste (TC-RP01 e TC-RP02).}
+            \label{fig:req-perf}
+        \end{figure}
+
+        A Figura~\ref{fig:req-perf} quantifica o desempenho esperado em quatro requisitos: tempo de acionamento da bomba (RP01), autonomia de abastecimento (RP02), intervalo de leitura dos sensores (RP03) e tempo de permanência da circulação (RP04). Dois deles estão ligados a casos de teste pela relação \emph{verify}: o TC-RP01 verifica o RP01 e o TC-RP02 verifica o RP02. No modelo, RP01, RP03 e RP04 ficaram com o valor \texttt{[N]} por definir. Os valores adotados na implementação foram 3~s de presença contínua para acionar a circulação, 3~s de permanência após a saída do animal, leitura de presença a cada 100~ms, estabilização de boias em 1~s e leitura de TDS e pH de forma alternada, com a água parada. Definir esses números apenas na implementação foi uma fragilidade do planejamento (Seção~\ref{sec:analise}).
+
+    % ---------------------------------------------------------
+    \subsection{Requisitos de ambiente}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=0.6\textwidth]{imagens/diagramas/req-ambiente.png}
+            \caption{Diagrama de requisitos de ambiente (RA00 a RA05).}
+            \label{fig:req-amb}
+        \end{figure}
+
+        O requisito raiz (RA00) estabelece que o sistema deve ser adequado às condições previstas de instalação e uso. Dele derivam cinco requisitos, verificados por inspeção: operação em ambiente interno (RA01), em ambiente externo protegido (RA02), instalação em superfície plana e estável (RA03), utilização por múltiplos gatos (RA04) e exposição a pelos, poeira e insetos (RA05).
+
+        Considerando a possível presença de pelos e outros resíduos, foi planejada uma solução de filtragem por meio de um ralo instalado na tampa do sistema, capaz de reter partículas maiores antes do retorno da água ao reservatório. Durante a etapa de testes, entretanto, essa solução não foi implementada: foi realizado apenas um furo na tampa para permitir o retorno da água em circulação. A adaptação para instalação do ralo seria simples, exigindo apenas o aumento do diâmetro do furo. Também foi considerada uma alternativa mais robusta, utilizando uma esponja como elemento filtrante, mas ela não chegou a ser implementada.
+
+        Nos testes, o sistema operou em ambiente interno. A inspeção nas condições reais do local de uso, na ONG, não foi realizada, permanecendo como uma etapa futura de validação.
+
+    % ---------------------------------------------------------
+    \subsection{Requisitos de interface}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=0.5\textwidth]{imagens/diagramas/req-interface.png}
+            \caption{Diagrama de requisitos de interface (RI01 a RI03).}
+            \label{fig:req-int}
+        \end{figure}
+    
+        A Figura~\ref{fig:req-int} apresenta os requisitos de interface do sistema, que definem as informações disponibilizadas ao cuidador. O requisito RI01 prevê uma interface para visualização dos níveis dos reservatórios, estado da bomba, detecção de presença, valores de TDS e turbidez, qualidade da água e alertas de manutenção. Já os requisitos RI02 e RI03 estabelecem a utilização de indicadores luminosos (LEDs) para sinalizar, respectivamente, nível baixo no reservatório principal e nível alto no reservatório de descarte.
+
+        Na versão final, foi desenvolvida uma página web que disponibiliza informações sobre os níveis dos reservatórios, o acionamento das bombas, a detecção de presença, os valores de TDS e pH e a necessidade de troca da água. Além da visualização, a interface permite enviar comandos ao sistema, funcionalidade utilizada durante os testes para realizar verificações e simulações de funcionamento. Dessa forma, o requisito RI01 foi atendido parcialmente, uma vez que a medição de turbidez não foi implementada. Por outro lado, os indicadores luminosos previstos em RI02 e RI03 não foram implementados, devido a problemas na placa de visualização.
+
+    % ---------------------------------------------------------
+    \subsection{Requisitos de recursos}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=0.9\textwidth]{imagens/diagramas/req-recurso.png}
+            \caption{Diagrama de requisitos de recursos e os blocos que os satisfazem.}
+            \label{fig:req-rec}
+        \end{figure}
+
+        O diagrama da Figura~\ref{fig:req-rec} relaciona cada recurso ao bloco que o satisfaz: energia contínua e estabilizada em 5~V ao conector de bateria e divisor de tensão; água armazenada ao reservatório principal; memória local para logs diários ao módulo micro SD; e circulação contínua ao microcontrolador ESP32. Na versão final, a energia vem de uma fonte externa de 12~V convertida pela Placa de alimentação, e não de bateria, o que atende à estabilização, mas depende da rede elétrica para ser ininterrupta. Água e circulação foram atendidas. O módulo micro SD não foi implementado, e o registro de eventos ficou na página web e no monitor serial.
+
+    % ---------------------------------------------------------
+    \subsection{Casos de teste definidos na modelagem}
+
+        O modelo SysML define três casos de teste, que correspondem ao mínimo de requisitos a validar: \textbf{TC-RQ02} (proteção contra contaminantes, ou separação dos circuitos de água), \textbf{TC-RP01} (acionamento da bomba dentro do tempo estipulado após a detecção de presença) e \textbf{TC-RP02} (capacidade do reservatório principal para cerca de 15 animais por 48 horas). Os resultados estão na Seção~\ref{sec:validacao}.
+
+    % ---------------------------------------------------------
+    \subsection{Casos de uso}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=\textwidth]{imagens/diagramas/casos-de-uso.png}
+            \caption{Diagrama de casos de uso do bebedouro automatizado.}
+            \label{fig:casos-uso}
+        \end{figure}
+
+        O diagrama da Figura~\ref{fig:casos-uso} mostra como os dois atores usam o sistema, em 21 casos de uso. O \emph{animal} interage apenas com \emph{Consumir água}, e a \emph{Detecção de presença} inclui o \emph{Controle da circulação}. O \emph{cuidador} abastece o reservatório de água limpa, esvazia o de descarte, troca a mídia filtrante, higieniza as peças, vê as sinalizações de nível e consulta as informações. A parte mais importante é \emph{Renovar água de circulação}, que inclui abastecer o circuito, verificar a capacidade do reservatório de descarte e descartar a água (com extensão \emph{Bloquear descarte}) e estende \emph{Monitorar qualidade da água}, que inclui \emph{Medir TDS} e \emph{Medir turbidez}. Na versão final, \emph{Medir turbidez} não foi realizado, e \emph{Emitir alertas} e \emph{Exibir informações} passaram a ser feitos pela página web. As ações do cuidador permanecem manuais.
+
+% =====================================================================
+\section{Arquitetura do sistema}
+    \label{sec:arquitetura}
+
+    \subsection{Visão geral}
+
+        O sistema tem três recipientes: um reservatório de água limpa, de onde vem a reposição; o bebedouro, onde o gato bebe; e um reservatório de água suja, para onde vai a água descartada. Três mini bombas movem a água entre eles: a \textbf{bomba 1} (reposição) leva água limpa ao bebedouro, a \textbf{bomba 2} (descarte) leva a água do bebedouro ao reservatório sujo e a \textbf{bomba 3} (circulação) movimenta a água dentro do bebedouro. A eletrônica foi dividida em três placas: a \textbf{Placa de alimentação}, que converte 12~V em 5~V e 3,3~V; a \textbf{Placa principal}, onde o ESP32 lê os sensores, decide e aciona as bombas; e a \textbf{Placa de visualização}, pensada como interface com o usuário.
+
+    \subsection{Arquitetura estrutural}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=\textwidth]{imagens/diagramas/arquitetura-estrutural.png}
+            \caption{Diagrama de definição de blocos (BDD) do bebedouro automatizado.}
+            \label{fig:bdd}
+        \end{figure}
+
+        A arquitetura estrutural foi modelada em um Diagrama de Definição de Blocos que decompõe o sistema em quatro subsistemas (Figura~\ref{fig:bdd}):
+        \begin{itemize}
+            \item \textbf{Estrutural (físico):} carcaça, tampa do reservatório, recipiente bebedouro e armazenadores de água limpa e suja;
+            \item \textbf{Hidráulico:} reservatórios com sensor de nível, circuito de circulação com bombas e filtro físico;
+            \item \textbf{Monitoramento:} sensores de presença, de TDS e de temperatura;
+            \item \textbf{Controle e interface:} controlador, que recebe os sinais dos sensores, display eletrônico e LEDs.
+        \end{itemize}
+
+        O ponto central é o fluxo de água entre os blocos hidráulicos e o fluxo de sinais dos sensores ao controlador e deste à interface. Na implementação, três pontos diferem do modelo: o sensor de presença previsto (HC-SR501) foi trocado pelo ultrassônico HC-SR04; o sensor de temperatura não foi incluído, e o TDS é lido com temperatura fixa de 22~\textdegree C; e o pH e a turbidez, ausentes do BDD, foram acrescentados (o pH funcionando, e a turbidez apenas como circuito).
+
+    \subsection{Arquitetura funcional: máquina de estados}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=0.95\textwidth]{imagens/diagramas/estados-e-modos.png}
+            \caption{Diagrama de máquina de estados do bebedouro automatizado.}
+            \label{fig:estados}
+        \end{figure}
+
+        A Figura~\ref{fig:estados} apresenta a máquina de estados que representa o comportamento previsto para o sistema. O modelo é composto pelos seguintes estados:
+
+        \begin{itemize}[noitemsep]
+            \item Sistema Off;
+            \item Aguardando Presença;
+            \item Circulação Ativa;
+            \item Aguardando Desligamento;
+            \item Iniciar Descarte;
+            \item Realizando Descarte;
+            \item Aguardando Esvaziar Reservatório de Descarte;
+            \item Reabastecer Circuito;
+            \item Reabastecendo Circuito;
+            \item Aguardando Encher Reservatório de Água Limpa.
+        \end{itemize} 
+        Após o acionamento, o sistema aguarda a presença de um animal. Havendo presença e água no circuito, a bomba de circulação é ligada; com a ausência do animal, aguarda o tempo definido e a desliga. Se a qualidade da água for inadequada e não houver animal, inicia-se o descarte, que só ocorre se o reservatório de descarte tiver espaço; do contrário, o sistema aguarda o cuidador esvaziá-lo. Após o descarte, o circuito é reabastecido a partir do reservatório de água limpa e o sistema volta a aguardar presença; se o reservatório limpo estiver vazio, aguarda o reabastecimento.
+
+        No firmware, esses estados foram consolidados em quatro etapas da troca de água (Normal, Aguardando, Descartando e Reabastecendo), combinadas com três modos de operação (estado morto, normal e manual). O estado morto, em que o sistema inicia sem acionar bombas, corresponde ao \emph{Sistema Off}, e o comando de acionamento passou a ser dado pela página web. Além disso, a circulação (bomba 3) e a reposição (bomba 1) são tratadas à parte da máquina de troca, cada uma com suas condições de ligar e desligar.
+
+    \subsection{Metodologia de desenvolvimento}
+
+        A lógica foi definida antes do código, em uma tabela de regras do tipo ``se'', ``então'' e ``pare quando'' (regras C1 a C14), acompanhada de um documento de cenários normais e de falha (sensor travado, reservatório vazio, queda de energia). Essa etapa revelou situações em que o sistema ficaria preso em um estado, corrigidas ainda no papel. Cada placa foi dividida em blocos funcionais (alimentação, processamento, bombas, sensores e comunicação), e os testes seguiram camadas: cada componente foi testado sozinho com um programa pequeno, depois a Placa principal completa e, por fim, a integração. Os testes do sistema completo seguiram um roteiro escrito, com passo a passo e resultado esperado por cenário. Códigos, esquemáticos e documentação foram mantidos em um repositório Git \cite{projeto_bebedouro}.
+
+    \subsection{Sensores e atuadores}
+
+        \begin{table}[H]
+            \centering
+            \caption{Principais sensores e atuadores da versão final.}
+            \label{tab:sens}
+            \small
+            \begin{tabular}{p{4.8cm}p{12.2cm}}
+            \toprule
+            \textbf{Elemento} & \textbf{Função no sistema} \\
+            \midrule
+            Sensor de presença (HC-SR04) & Detecta a aproximação do animal (menos de 30~cm) e dispara a circulação. \\
+            Sensor de TDS & Mede os sólidos dissolvidos; é o principal critério de troca da água. \\
+            Sensor de pH & Mede a acidez da água; é exibido e pode participar da decisão de troca. \\
+            Sensor de turbidez & Circuito previsto na placa, mas sensor não utilizado na versão final. \\
+            Boias de nível (4) & Níveis mínimo e máximo do bebedouro, água limpa (mínimo) e água suja (cheio), para os intertravamentos. \\
+            Mini bombas d'água (3) & Reposição, descarte e circulação. \\
+            Filtro físico & Remove pelos e detritos durante a circulação. \\
+            Página web no ESP32 & Substituiu o display e os LEDs da Placa de visualização. \\
+            \bottomrule
+            \end{tabular}
+        \end{table}
+
+% =====================================================================
+\section{Implementação: hardware e firmware}
+\label{sec:impl}
+
+    \subsection{Desenvolvimento e prototipagem}
+
+    A implementação começou pela aquisição dos componentes definidos na arquitetura (ESP32, bombas, sensores, fontes e módulos de alimentação), seguida da montagem de circuitos em protoboard para testar cada componente individualmente, com códigos específicos para o ESP32. Só depois dos testes iniciou-se a montagem das placas e a construção do sistema físico.
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=0.7\textwidth]{imagens/fotos/teste_protoboard.png}
+        \caption{Testes de componentes em protoboard durante a prototipagem.}
+        \label{fig:protoboard}
+    \end{figure}
+
+    \subsection{Placa de alimentação}
+
+        A Placa de alimentação energiza todo o sistema. Ela recebe 12~V de uma fonte externa de 3~A e entrega, por bornes banana, 12~V, 5~V, 3,3~V e terra, o que atende ao requisito de energia estabilizada. Na entrada há um conector jack, uma chave liga/desliga e um MOSFET (IRF9540N) que protege contra inversão de polaridade. 
+        
+        Um módulo conversor chaveado LM2596 reduz 12~V para 5~V; ele foi escolhido por dissipar pouco calor, já que um regulador linear dissiparia muita potência com a queda de 9~V. A partir dos 5~V, um regulador linear LP2950 gera os 3,3~V, e três LEDs indicam a presença das tensões. Essa placa precisou ser refeita após problemas de tensão na primeira versão.
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=0.6\textwidth]{imagens/fotos/placa_alimentacao.png}
+            \caption{Placa de alimentação montada.}
+            \label{fig:foto-alim}
+        \end{figure}
+
+        \begin{figure}[H]
+            \centering
+            \includegraphics[width=0.9\textwidth]{imagens/esquematicos-placas/esquematico_pcb_alimentacao.png}
+            \caption{Esquemático da Placa de alimentação.}
+            \label{fig:esq-alim}
+        \end{figure}
+
+    \subsection{Placa principal}
+
+        A Placa principal concentra a parte mais importante do bebedouro: nela fica o ESP32 (DevKitC), que lê todos os sensores, executa a lógica de decisão e comanda as três bombas. O circuito foi desenhado no KiCad e organizado em blocos, apresentados nos esquemáticos da Figura~\ref{fig:esq-principal}.
+
+        \begin{figure}[H]
+            \centering
+
+            % Coluna esquerda: 3 imagens
+            \begin{minipage}[t]{0.48\textwidth}
+                \centering
+                \includegraphics[width=\linewidth,height=0.19\textheight]
+                {imagens/esquematicos-placas/placa-principal/esquematico-1_pcb_principal.png}
+
+                \vspace{0.25cm}
+
+                \includegraphics[width=\linewidth,height=0.19\textheight]
+                {imagens/esquematicos-placas/placa-principal/esquematico-2_pcb_principal.png}
+
+                \vspace{0.25cm}
+
+                \includegraphics[width=\linewidth,height=0.19\textheight]
+                {imagens/esquematicos-placas/placa-principal/esquematico-3_pcb_principal.png}
+            \end{minipage}
+            \hfill
+            % Coluna direita: 2 imagens
+            \begin{minipage}[t]{0.48\textwidth}
+                \centering
+                \includegraphics[width=\linewidth,height=0.19\textheight]
+                {imagens/esquematicos-placas/placa-principal/esquematico-4_pcb_principal.png}
+
+                \vspace{0.25cm}
+
+                \includegraphics[width=\linewidth,height=0.19\textheight]
+                {imagens/esquematicos-placas/placa-principal/esquematico-5_pcb_principal.png}
+            \end{minipage}
+
+            \caption{Esquemático da placa principal, dividido em cinco partes, com ampliações dos blocos do circuito.}
+            \label{fig:esq-principal}
+        \end{figure}
+
+    \paragraph{Alimentação.} A placa recebe 5~V da Placa de alimentação, e essa única linha alimenta bombas, sensores e o ESP32. O ponto de atenção foi a partida das bombas: o motor puxa um pico de corrente que pode afundar a tensão, e abaixo de cerca de 4,3~V o ESP32 reinicia. Para evitar isso, um capacitor de 470~$\mu$F funciona como reserva de energia na entrada. Na face inferior, a área de cobre livre foi mantida como plano de terra, reduzindo ruídos nas leituras.
+
+    \paragraph{Processamento.} O ESP32 DevKitC foi escolhido por ser barato, fácil de encontrar e ter entradas analógicas, várias entradas e saídas digitais, portas seriais e Wi-Fi embutido, que ao final permitiu criar a página de monitoramento.
+
+    \paragraph{Acionamento das bombas.} Cada bomba (cerca de 0,3~A medidos) é chaveada por um MOSFET IRL540N, de nível lógico, que conduz totalmente com os 3,3~V do ESP32. Cada canal tem resistor de 220~$\Omega$ no \emph{gate}, resistor de \emph{pull-down} de 10~k$\Omega$, que mantém a bomba desligada durante a inicialização do ESP32, e diodo Schottky 1N5819 em paralelo com a bomba, que protege o transistor do pico de tensão do motor no desligamento. A regra de nunca ligar duas bombas juntas é garantida pelo programa.
+
+    \paragraph{Sensores.} Como os sensores são alimentados com 5~V e as entradas do ESP32 suportam cerca de 3,3~V, sinais que podem exceder esse valor passam por divisores de tensão, e as entradas analógicas têm capacitores de 100~nF para filtrar ruído.
+    \begin{itemize}
+        \item \textbf{TDS:} estima sais e minerais dissolvidos em ppm a partir da condutividade entre dois eletrodos; mostrou-se o indicador mais confiável e é o principal critério de troca.
+        \item \textbf{pH:} a sonda precisou ser calibrada com soluções de pH conhecido e apresentou dificuldade de calibração, por isso é medido e exibido, mas não participa da decisão de troca por padrão (pode ser habilitado, passando a valer a faixa de 6,0 a 8,5).
+        \item \textbf{Turbidez:} o circuito foi mantido na placa, mas o sensor não foi utilizado, pois seu formato e fixação inviabilizaram a instalação dentro dos baldes.
+        \item \textbf{Presença (HC-SR04):} mede o tempo de eco do ultrassom, com distância $d = v_{som}\,t/2$ e $v_{som}\approx 343$~m/s; abaixo de 30~cm o sistema considera o gato presente. O eco de 5~V passa por divisor resistivo para chegar ao ESP32.
+        \item \textbf{Boias de nível:} quatro boias (duas no bebedouro, uma no reservatório limpo e uma no sujo), montadas de modo que contato fechado signifique a condição indicada. Duas boias no bebedouro permitem identificar três situações (vazio, intermediário, cheio), evitam que a bomba ligue e desligue a cada oscilação e detectam defeitos (mínimo e máximo ativos ao mesmo tempo indicam fio rompido ou boia travada).
+    \end{itemize}
+
+    \paragraph{Comunicação com a Placa de visualização.} A comunicação seria feita por UART, com mensagens a cada segundo contendo medidas e estados, validadas por \emph{checksum}.
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=0.75\textwidth]{imagens/fotos/placa_principal.png}
+        \caption{Placa principal montada.}
+        \label{fig:foto-principal}
+    \end{figure}
+
+    \subsection{Firmware da Placa principal}
+
+    O programa do ESP32 foi escrito em C++ na Arduino IDE e traduz diretamente a tabela de regras definida na metodologia. Seus principais elementos são:
+    \begin{itemize}
+        \item \textbf{Modos de operação:} no \emph{estado morto}, que é como o ESP32 sempre inicia, os sensores são lidos mas nenhuma bomba aciona; no \emph{modo normal} vale a lógica completa; no \emph{modo manual}, é possível testar uma bomba de cada vez por até 5~s, ignorando os sensores.
+        \item \textbf{Tratamento de ruído:} mudança de boia só é aceita após 1~s estável; a presença só muda após três leituras concordantes (leitura a cada 100~ms); TDS e pH usam 20 amostras, descartando as 4 maiores e as 4 menores antes da média. A qualidade só é medida com o bebedouro acima do mínimo, sem o gato por perto e com as bombas paradas há pelo menos 5~s, e TDS e pH são medidos alternadamente, pois a sonda de TDS interfere na leitura de pH.
+        \item \textbf{Máquina de estados da troca de água} (Tabela~\ref{tab:estados}).
+        \item \textbf{Circulação e reposição:} a bomba 3 liga quando o gato fica 3~s diante do bebedouro e desliga 3~s após sua saída; a bomba 1 enche o bebedouro sempre que ele chega ao mínimo.
+        \item \textbf{Proteções:} nunca há duas bombas ligadas ao mesmo tempo; uma bomba ligada além do tempo máximo (20~s para reposição e descarte, 30~s para circulação) é desligada e fica em pausa forçada de 7~s; boias incoerentes bloqueiam todas as bombas; nenhuma bomba funciona a seco.
+        \item \textbf{Diagnóstico:} registro de eventos com horário, resumo do estado a cada 3~s, informação do motivo do último reinício e simulação individual de sensores, que permitiu testar uma troca completa sem sujar a água de verdade.
+    \end{itemize}
+
+    \begin{table}[H]
+        \centering
+        \caption{Estados da troca de água no firmware e transições.}
+        \label{tab:estados}
+        \small
+        \begin{tabular}{p{2.6cm}p{14.4cm}}
+        \toprule
+        \textbf{Estado} & \textbf{Significado e condição de saída} \\
+        \midrule
+        Normal & Água boa. Se o TDS passar de 130~ppm por 6~s seguidos, vai para Aguardando. \\
+        Aguardando & Água ruim, troca ainda não iniciada. Após 5~s sem o gato, liga o descarte e vai para Descartando. \\
+        Descartando & A bomba 2 esvazia o bebedouro. Ao atingir o nível mínimo, vai para Reabastecendo. Se o reservatório sujo encher, a bomba para e o estado se mantém até ele ser esvaziado. \\
+        Reabastecendo & A bomba 1 enche o bebedouro com água limpa. Ao atingir o nível máximo, volta ao Normal; a medição fica bloqueada por 15~s para a água se acalmar. \\
+        \bottomrule
+        \end{tabular}
+    \end{table}
+
+    \subsection{Placa de visualização}
+
+    A Placa de visualização foi projetada como painel para o cuidador, com um microcontrolador MSP430G2553 recebendo da Placa principal, por UART, as medidas e os estados. Ela exibiria pares de LEDs (normal/crítico) para pH, TDS, turbidez e níveis, um display de quatro dígitos TM1637 com o valor escolhido e o número de visitas, um \emph{buzzer} para situações críticas e dois botões (trocar a grandeza e silenciar o alarme). O firmware foi escrito em C no Code Composer Studio.
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=0.9\textwidth]{imagens/esquematicos-placas/esquematico_pcb_visualizacao.png}
+        \caption{Esquemático da Placa de visualização.}
+        \label{fig:esq-visu}
+    \end{figure}
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=0.6\textwidth]{imagens/fotos/placa_visualizacao.png}
+        \caption{Placa de visualização fabricada e montada.}
+        \label{fig:foto-visu}
+    \end{figure}
+
+    A placa foi fabricada e montada, e seu firmware foi testado isoladamente com sucesso. Durante os testes de integração, porém, um curto-circuito danificou a UART do MSP430, parte responsável pela comunicação com a Placa principal. Como o desenvolvimento dessa placa também já havia consumido bastante tempo, apesar de a página web já oferecer as funções necessárias, decidiu-se abandoná-la e manter a interface por meio da página web, descrita na Seção~\ref{sec:final}.
+
+% =====================================================================
+\section{Sistema final}
+    \label{sec:final}
+
+    \begin{figure}[H]
+        \centering
+        \includegraphics[width=0.8\textwidth]{imagens/fotos/sistema.png}
+        \caption{Sistema final montado: reservatórios, bebedouro, Placa principal, sensor de presença e sondas.}
+        \label{fig:sistema}
+    \end{figure}
+
+    A Figura~\ref{fig:sistema} mostra o bebedouro montado: dois baldes servem de reservatórios de água limpa e suja, o recipiente menor é o bebedouro, e a Placa principal fica sobre a tampa de um dos baldes, ligada às bombas, às boias, ao sensor de presença e às sondas de TDS e pH. A estrutura usou recipientes comuns, sem a modelagem 3D prevista no cronograma.
+
+    A página web substitui a Placa de visualização aproveitando o Wi-Fi do ESP32: basta conectar o celular à rede do bebedouro e abrir o endereço \texttt{192.168.4.1}. A página se atualiza a cada 3~s e mostra o modo do sistema e a etapa da troca de água, as bombas ligadas, a situação das boias, a presença do gato e a distância medida, TDS e pH, se a medição está liberada (e, se não, o motivo) e a lista de eventos recentes. Também permite iniciar o modo automático, desligar tudo, testar cada bomba manualmente e simular sensores. Na prática, ela reúne em uma só tela o que a placa de visualização mostraria com LEDs e display, com informações adicionais. Uma demonstração do sistema em funcionamento está no vídeo do projeto \cite{video_projeto}.
+
+% =====================================================================
+\section{Cronograma do projeto}
+    \label{sec:cronograma}
+
+    O projeto seguiu o modelo em cascata, com cronograma de 14 semanas (Tabela~\ref{tab:cron}). O cronograma estabelecia que a integração ocorresse antes da semana final, que a validação ocorresse ao menos duas semanas antes da entrega e que a última semana fosse dedicada à documentação. A integração (11/11 a 17/11) e a validação (18/11 a 24/11) foram executadas antes da semana final.
+
+    \begin{table}[H]
+        \centering
+        \caption{Cronograma do projeto e situação final (datas em 2026).}
+        \label{tab:cron}
+        \footnotesize
+        \begin{tabular}{p{0.9cm}p{10.1cm}p{2.6cm}p{3.1cm}}
+        \toprule
+        \textbf{ID} & \textbf{Tarefa} & \textbf{Período} & \textbf{Situação} \\
+        \midrule
+        \multicolumn{4}{l}{\textbf{1. Engenharia de Requisitos}}\\
+        1.1 & Levantamento de requisitos e especificação dos componentes & 19/08--25/08 & Concluído \\
+        1.2 & Diagramas de caso de uso e fluxo de interação & 26/08--01/09 & Concluído \\
+        1.3 & Especificação dos sensores e atuadores & 26/08--01/09 & Concluído \\
+        1.4 & Requisitos elétricos, bateria e regulador & 09/09--15/09 & Concluído \\
+        \midrule
+        \multicolumn{4}{l}{\textbf{2. Arquitetura e Planejamento}}\\
+        2.1 & Esquemático elétrico (ESP32, regulador, sensores) & 16/09--22/09 & Concluído \\
+        2.2 & Diagrama de blocos, SysML e máquina de estados & 23/09--29/09 & Concluído \\
+        2.3 & Circuito de acionamento das mini bombas & 23/09--29/09 & Concluído \\
+        2.4 & Planejamento e ajuste do cronograma & 23/09--29/09 & Concluído \\
+        \midrule
+        \multicolumn{4}{l}{\textbf{3. Implementação}}\\
+        3.1 & Modelagem 3D da estrutura mecânica e suportes & 07/10--13/10 & Não realizado \\
+        3.2 & Firmware: sensor de proximidade & 07/10--13/10 & Concluído \\
+        3.3 & Firmware: display/LCD e LEDs de status & 07/10--13/10 & Não realizado \\
+        3.4 & Montagem do circuito de alimentação & 07/10--13/10 & Concluído \\
+        3.5 & Firmware: leitura e calibração de TDS e turbidez & 14/10--20/10 & Concluído (sem turbidez) \\
+        3.6 & Firmware: acionamento das 3 mini bombas & 14/10--20/10 & Concluído \\
+        3.7 & Firmware: intertravamento de segurança (níveis) & 14/10--20/10 & Concluído \\
+        3.8 & Montagem do circuito das mini bombas & 14/10--20/10 & Concluído \\
+        3.9 & Estrutura hidráulica, reservatórios e filtro & 21/10--27/10 & Concluído \\
+        3.10 & Instalação dos sensores de nível & 21/10--27/10 & Concluído \\
+        3.11 & Instalação dos sensores TDS e turbidez & 21/10--27/10 & Concluído (sem turbidez) \\
+        3.12 & Montagem e soldagem das placas & 28/10--03/11 & Concluído \\
+        3.13 & Fixação dos componentes e conexões hidráulicas & 28/10--03/11 & Concluído \\
+        \midrule
+        \multicolumn{4}{l}{\textbf{4. Verificação}}\\
+        4.1 & Testes individuais dos sensores & 04/11--10/11 & Concluído \\
+        4.2 & Testes elétricos e regulador de tensão & 04/11--10/11 & Concluído \\
+        4.3 & Estanqueidade, fluxo do filtro e vazão das bombas & 04/11--10/11 & Concluído \\
+        4.4 & Verificação do display ou sinalização por LEDs & 04/11--10/11 & Não realizado \\
+        \midrule
+        \multicolumn{4}{l}{\textbf{5. Integração}}\\
+        5.1 & Integração física, hidráulica e elétrica ao chassi & 11/11--17/11 & Concluído \\
+        5.2 & Integração completa do firmware no ESP32 & 11/11--17/11 & Concluído \\
+        \midrule
+        \multicolumn{4}{l}{\textbf{6. Validação}}\\
+        6.1 & Testes em ciclo completo de dispensação e descarte & 18/11--24/11 & Concluído \\
+        6.2 & Validação dos limites de qualidade e alertas & 18/11--24/11 & Concluído (alertas via página web) \\
+        \midrule
+        \multicolumn{4}{l}{\textbf{7. Finalização}}\\
+        7.1 & Drenagem, limpeza e desmontagem dos circuitos de teste & 25/11--01/12 & Concluído \\
+        7.2 & Relatório técnico final e documentação & 02/12 & Concluído \\
+        \bottomrule
+        \end{tabular}
+    \end{table}
+
+    Todas as tarefas foram concluídas, exceto a modelagem 3D (3.1), a interface por display e LEDs (3.3) e sua verificação (4.4). Na versão final, a alimentação é feita por fonte externa de 12~V/3~A, e não por bateria como previa o planejamento inicial.
+
+% =====================================================================
+\section{Validação do sistema}
+\label{sec:validacao}
+
+    \subsection{Desenvolvimento dos testes}
+
+        Os testes seguiram a estratégia em camadas. Na verificação (04/11 a 10/11), cada componente foi testado isoladamente: sensores, circuito de alimentação, estanqueidade hidráulica, fluxo do filtro e vazão das bombas. Na integração (11/11 a 17/11), os módulos foram unidos ao chassi e o firmware completo foi carregado no ESP32. Na validação (18/11 a 24/11), o sistema completo foi submetido a um roteiro escrito, com passo a passo e resultado esperado por cenário, e os resultados foram registrados. A simulação de sensores e o registro de eventos permitiram, por exemplo, testar uma troca completa de água sem sujar a água de verdade. Os limites de qualidade adotados foram 130~ppm de TDS, confirmados por 6~s, e a faixa de pH de 6,0 a 8,5 quando o pH é habilitado na decisão. Os resultados dos cenários do roteiro estão na Tabela~\ref{tab:cenarios}.
+
+        \begin{table}[H]
+            \centering
+            \caption{Resultado dos cenários do sistema completo.}
+            \label{tab:cenarios}
+            \small
+            \begin{tabular}{p{1cm}p{12cm}p{2.5cm}}
+            \toprule
+            \textbf{\#} & \textbf{Cenário} & \textbf{Resultado} \\
+            \midrule
+            1 & Circulação com o gato presente & OK \\
+            2 & Reposição automática do nível & OK \\
+            3 & Troca completa de água por TDS alto & OK \\
+            4 & Descarte pausado com reservatório sujo cheio & OK \\
+            5 & pH participando da decisão de troca & OK \\
+            6 & Pausa forçada por tempo máximo da bomba & OK \\
+            7 & Estado morto durante a operação & OK \\
+            8 & Boias do bebedouro incoerentes & OK \\
+            9 & Modo manual & OK \\
+            10 & Simulação de sensores & OK \\
+            \bottomrule
+            \end{tabular}
+        \end{table}
+
+    \subsection{Procedimentos e resultados}
+
+        Para cada requisito validado há uma tabela com a preparação do teste e o procedimento com seus resultados. Os três casos definidos na modelagem (TC-RQ02, TC-RP01 e TC-RP02) são obrigatórios, e três testes adicionais (TC-AD01 a TC-AD03) cobrem requisitos considerados fundamentais.
+
+        % ---------------- TC-RQ02 ----------------
+        \tabelateste{TC-RQ02}{OK}
+        {Verificar que a água limpa não é contaminada pelo circuito do bebedouro nem pelo descarte.}
+        {RQ02: separação dos circuitos de água (proteção contra contaminantes).}
+        {Três recipientes montados e com água, mangueiras conectadas, sistema em modo normal.}
+        {TDS simulado acima de 130~ppm para provocar uma troca completa.}
+        {Observação do sentido do fluxo nas mangueiras e registro de eventos com horário (página web e monitor serial).}
+        {Log de eventos do ESP32 (estados da troca e bombas acionadas).}
+        {Nenhum caminho leva água do bebedouro ou do descarte ao reservatório de água limpa, e só uma bomba liga por vez.}
+        \vspace{4pt}
+
+        \begin{tabular}{p{1.2cm}p{5.2cm}p{7.9cm}p{1.9cm}}
+            \toprule
+            \textbf{Passo} & \textbf{Procedimento} & \textbf{Resultado esperado e critério} & \textbf{Result.} \\
+            \midrule
+            1 & Manter o TDS simulado alto por 6~s. & Sistema vai de Normal para Aguardando. & OK \\
+            2 & Manter o gato ausente por 5~s. & Bomba 2 liga e leva a água do bebedouro ao reservatório sujo. & OK \\
+            3 & Aguardar o nível mínimo do bebedouro. & Bomba 2 desliga e a bomba 1 leva água limpa ao bebedouro. & OK \\
+            4 & Aguardar o nível máximo. & Bomba 1 desliga e o sistema volta a Normal. & OK \\
+            \bottomrule
+            \end{tabular}
+            \caption{Procedimento de validação: TC-RQ02.}
+        \end{table}
+
+        % ---------------- TC-RP01 ----------------
+        \tabelateste{TC-RP01}{OK}
+        {Verificar o acionamento da bomba de circulação após a detecção de presença.}
+        {RP01: tempo de acionamento da bomba (valor adotado: 3~s de presença contínua).}
+        {Sistema em modo normal, bebedouro acima do nível mínimo, sem presença.}
+        {Presença a menos de 30~cm do HC-SR04 (gato ou distância simulada).}
+        {Registro de eventos com horário da presença confirmada e do acionamento da bomba 3.}
+        {Log de eventos do ESP32 (monitor serial e página web).}
+        {Bomba 3 liga após 3~s de presença confirmada e desliga 3~s após a saída.}
+        \vspace{4pt}
+
+        \begin{tabular}{p{1.2cm}p{5.2cm}p{7.9cm}p{1.9cm}}
+            \toprule
+            \textbf{Passo} & \textbf{Procedimento} & \textbf{Resultado esperado e critério} & \textbf{Result.} \\
+            \midrule
+            1 & Aproximar-se do sensor a menos de 30~cm. & Presença confirmada após três leituras seguidas. & OK \\
+            2 & Aguardar 3~s de presença. & Bomba 3 liga. & OK \\
+            3 & Afastar-se do sensor. & Bomba 3 desliga 3~s depois. & OK \\
+            \bottomrule
+            \end{tabular}
+            \caption{Procedimento de validação: TC-RP01.}
+        \end{table}
+
+        % ---------------- TC-RP02 ----------------
+        \tabelateste{TC-RP02}{Não executado}
+        {Verificar se o reservatório de água limpa atende cerca de 15 animais por 48 horas sem reabastecimento.}
+        {RP02: autonomia de abastecimento (teste/análise).}
+        {Reservatório de água limpa cheio.}
+        {Consumo de água de cerca de 15 animais durante 48~h.}
+        {Medição do volume útil e estimativa do consumo do grupo.}
+        {Volume útil e consumo estimado.}
+        {Operação por 48~h sem reabastecimento manual (volume útil maior ou igual ao consumo).}
+        \vspace{4pt}
+
+        \begin{tabular}{p{1.2cm}p{5.2cm}p{7.9cm}p{1.9cm}}
+            \toprule
+            \textbf{Passo} & \textbf{Procedimento} & \textbf{Resultado esperado e critério} & \textbf{Result.} \\
+            \midrule
+            1 & Medir o volume útil do reservatório. & Volume registrado. & -- \\
+            2 & Estimar o consumo do grupo em 48~h. & Consumo estimado. & -- \\
+            3 & Comparar volume e consumo. & Volume maior ou igual ao consumo. & -- \\
+            \bottomrule
+            \end{tabular}
+            \caption{Procedimento de validação: TC-RP02 (não executado).}
+        \end{table}
+
+        O ensaio de 48 horas não foi executado no prazo do projeto, de modo que a autonomia permanece como requisito dimensionado, mas não validado. Esse é o único caso de teste mínimo sem resultado.
+
+        % ---------------- TC-AD01 ----------------
+        \tabelateste{TC-AD01}{OK}
+        {Verificar a avaliação da qualidade da água e a decisão de renovação por TDS.}
+        {RF16, RF14, RF13 e RF12: monitorar TDS, avaliar a condição da água, identificar a necessidade de renovação e descartar.}
+        {Sistema em modo normal, água dentro do limite, gato ausente.}
+        {TDS acima de 130~ppm, por simulação do sensor.}
+        {Registro de eventos e estado da troca na página web.}
+        {Log de eventos do ESP32 (qualidade ruim confirmada, início e fim da troca).}
+        {Troca iniciada só após TDS alto por 6~s, e medição bloqueada por 15~s ao fim da troca.}
+        \vspace{4pt}
+
+        \begin{tabular}{p{1.2cm}p{5.2cm}p{7.9cm}p{1.9cm}}
+            \toprule
+            \textbf{Passo} & \textbf{Procedimento} & \textbf{Resultado esperado e critério} & \textbf{Result.} \\
+            \midrule
+            1 & Elevar o TDS acima de 130~ppm e mantê-lo. & Após 6~s, estado Aguardando. & OK \\
+            2 & Manter o gato ausente por 5~s. & Estado Descartando. & OK \\
+            3 & Acompanhar descarte e reposição. & Estado volta a Normal ao atingir o nível máximo. & OK \\
+            4 & Observar a medição após a troca. & Medição bloqueada por 15~s, sem nova troca. & OK \\
+            \bottomrule
+            \end{tabular}
+            \caption{Procedimento de validação adicional: TC-AD01.}
+        \end{table}
+
+        % ---------------- TC-AD02 ----------------
+        \tabelateste{TC-AD02}{OK}
+        {Verificar o bloqueio do descarte com o reservatório de água suja cheio.}
+        {RF10: bloquear descarte com reservatório cheio.}
+        {Troca em andamento, no estado Descartando.}
+        {Boia do reservatório de água suja acionada (cheio).}
+        {Registro de eventos e estado da troca na página web.}
+        {Log de eventos do ESP32 (parada e retomada do descarte).}
+        {Bomba 2 para com o reservatório cheio, o estado continua Descartando e o descarte retoma quando ele é esvaziado.}
+        \vspace{4pt}
+
+        \begin{tabular}{p{1.2cm}p{5.2cm}p{7.9cm}p{1.9cm}}
+            \toprule
+            \textbf{Passo} & \textbf{Procedimento} & \textbf{Resultado esperado e critério} & \textbf{Result.} \\
+            \midrule
+            1 & Iniciar o descarte. & Bomba 2 liga. & OK \\
+            2 & Acionar a boia do reservatório sujo (cheio). & Bomba 2 para, estado continua Descartando. & OK \\
+            3 & Esvaziar o reservatório sujo. & Descarte retoma sozinho. & OK \\
+            \bottomrule
+            \end{tabular}
+            \caption{Procedimento de validação adicional: TC-AD02.}
+        \end{table}
+
+        % ---------------- TC-AD03 ----------------
+        \tabelateste{TC-AD03}{OK}
+        {Verificar os intertravamentos de segurança das bombas.}
+        {Funcionamento confiável: evitar acionamentos indevidos e condições que danifiquem componentes.}
+        {Sistema ligado; estado morto ao iniciar.}
+        {Boia travada, boias do bebedouro incoerentes e comando de estado morto.}
+        {Registro de eventos e estado das bombas na página web.}
+        {Log de eventos do ESP32 (pausas forçadas e bloqueios).}
+        {Bomba desligada ao exceder o tempo máximo e em pausa por 7~s; bombas bloqueadas com boias incoerentes; nenhuma bomba no estado morto.}
+        \vspace{4pt}
+
+        \begin{tabular}{p{1.2cm}p{5.2cm}p{7.9cm}p{1.9cm}}
+            \toprule
+            \textbf{Passo} & \textbf{Procedimento} & \textbf{Resultado esperado e critério} & \textbf{Result.} \\
+            \midrule
+            1 & Manter uma bomba ligada além do tempo máximo. & Bomba desliga e fica em pausa por 7~s. & OK \\
+            2 & Acionar mínimo e máximo do bebedouro juntos. & Todas as bombas bloqueadas. & OK \\
+            3 & Colocar o sistema em estado morto. & Nenhuma bomba aciona. & OK \\
+            \bottomrule
+            \end{tabular}
+            \caption{Procedimento de validação adicional: TC-AD03.}
+        \end{table}
+
+    \subsection{Resumo dos resultados}
+
+        \begin{table}[H]
+            \centering
+            \caption{Resumo da validação dos requisitos.}
+            \label{tab:resumo}
+            \small
+            \begin{tabular}{p{7.2cm}p{3.2cm}p{6.6cm}}
+            \toprule
+            \textbf{Requisito} & \textbf{Situação} & \textbf{Evidência} \\
+            \midrule
+            RF05, RF06: presença e circulação & Atendido & Cenário 1; TC-RP01 \\
+            RF08: níveis e reposição & Atendido & Cenário 2 \\
+            RF16, RF13: TDS e renovação & Atendido & Cenário 3; TC-AD01 \\
+            RF10: bloqueio do descarte & Atendido & Cenário 4; TC-AD02 \\
+            Funcionamento confiável & Atendido & Cenários 6, 7 e 8; TC-AD03 \\
+            RQ02: separação dos circuitos & Atendido & TC-RQ02 \\
+            Monitorar pH (adicional) & Atendido & Cenário 5 \\
+            RF15: turbidez & Não atendido & Sensor não instalado \\
+            RF14: avaliar a água & Parcial & Sem turbidez \\
+            RF07, RF17, RI01 a RI03: informações e alertas & Parcial & Página web no lugar da Placa de visualização; sem LEDs \\
+            RP02: autonomia de 48~h & Não validado & TC-RP02 não executado \\
+            Registro em micro SD & Não implementado & Eventos na página web e no monitor serial \\
+            \bottomrule
+            \end{tabular}
+        \end{table}
+
+% =====================================================================
+\section{Análise do processo de desenvolvimento}
+\label{sec:analise}
+
+    \subsection{Histórico de implementação, verificação e integração}
+
+    Após a fase de projeto, a implementação foi conduzida em paralelo por módulos: placas de circuito impresso, firmware, estrutura mecânica e hidráulica. Na verificação, os componentes foram testados individualmente e em pequenos grupos, todos com funcionamento correto de forma isolada. Seguiram-se a integração física, hidráulica e elétrica ao chassi e a integração do firmware, e o sistema completo foi então validado em ciclos de circulação, descarte e reposição.
+
+    \subsection{Desafios técnicos, decisões e riscos}
+
+    \begin{itemize}
+        \item \textbf{Alimentação das cargas:} bombas, ESP32 e sensores compartilham a linha de 5~V, e a partida das bombas pode afundar a tensão e reiniciar o ESP32. A decisão foi usar uma placa de alimentação dedicada, com conversor chaveado, e um capacitor de 470~$\mu$F na Placa principal. Mesmo assim, a primeira placa de alimentação apresentou problemas de tensão e precisou ser refeita.
+        \item \textbf{Bombas:} diferenças nas características elétricas das bombas causaram falhas; novas bombas precisaram ser adquiridas, com modificações na placa principal. MOSFETs com \emph{pull-down} evitam acionamentos indevidos na inicialização, e diodos protegem os transistores.
+        \item \textbf{Sensores de qualidade:} as leituras dependem de calibração. O sensor de pH exigia calibração complexa com soluções de pH conhecido e, por isso, deixou de participar da lógica de troca, tornando-se uma medição extra. O sensor de turbidez, inicialmente considerado, não foi utilizado. O TDS mostrou-se o indicador mais confiável.
+        \item \textbf{Posicionamento dos sensores:} o tamanho dos fios e a forma de fixar os sensores na água se mostraram um desafio.
+        \item \textbf{Manipulação de água:} exigiu cuidado para evitar que componentes e conexões fossem molhados.
+        \item \textbf{Separação dos circuitos de água:} o requisito de não contaminação levou à decisão de manter três recipientes independentes, com intertravamentos baseados em boias.
+        \item \textbf{Placa de visualização:} um curto-circuito nos testes de integração danificou a UART do MSP430, e a implementação dessa placa havia consumido tempo considerável. A decisão foi substituí-la pela página web no ESP32, que preservou a interface sem fabricar uma nova placa.
+        \item \textbf{Valores de performance:} os valores numéricos dos requisitos RP01, RP03 e RP04 ficaram por definir no modelo e só foram fixados na implementação.
+    \end{itemize}
+
+    Quanto aos riscos, os principais identificados foram queda de tensão na partida das bombas (mitigada pelo capacitor e pela placa dedicada), sensor ou boia travados mantendo uma bomba ligada (tempo máximo e pausa forçada), bomba a seco ou descarte em reservatório cheio (intertravamentos por boias) e falha de módulo na integração, risco que se concretizou na Placa de visualização.
+
+    \subsection{O que foi e o que não foi entregue}
+
+    \begin{table}[H]
+    \centering
+    \caption{Situação das entregas em relação aos requisitos.}
+    \label{tab:entregas}
+    \small
+    \begin{tabular}{p{4.6cm}p{2.6cm}p{9.8cm}}
+    \toprule
+    \textbf{Funcionalidade} & \textbf{Situação} & \textbf{Observação e requisitos impactados} \\
+    \midrule
+    Placas de alimentação e principal & Entregue & Montadas e validadas no sistema completo. \\
+    Estrutura hidráulica, reservatórios e filtro & Entregue & Integrados ao chassi. \\
+    Sensores de presença, TDS, pH e níveis & Entregue & Testados individualmente e no sistema. \\
+    Controle integrado (circulação, descarte e reposição) & Entregue & Validado nos cenários do roteiro. \\
+    Interface com o usuário & Entregue (alternativa) & Página web no ESP32. \\
+    Sensor de turbidez & Não entregue & RF15 e RF14 (parcial). Causa: formato e fixação inviabilizaram a instalação nos baldes. \\
+    Display, LEDs e alarme (Placa de visualização) & Não entregue & RI01 a RI03, RF07 e RF17 (parciais). Causa: curto-circuito danificou a UART do MSP430. \\
+    Modelagem 3D da estrutura & Não realizada & Recipientes comuns usados. \\
+    Registro de logs em micro SD & Não entregue & Recurso de memória. Registro de eventos na página web e no monitor serial. \\
+    Autonomia de 48~h & Não validada & RP02 (TC-RP02). Ensaio de 48~h não executado. \\
+    \bottomrule
+    \end{tabular}
+    \end{table}
+
+    \subsection{Adequação do ciclo de vida em cascata}
+
+    O modelo em cascata ajudou a organizar o desenvolvimento em etapas: requisitos e arquitetura foram bem definidos antes da implementação, o que é importante em um sistema com hardware, onde alterações tardias (refazer uma placa, por exemplo) têm custo e prazo elevados. Os testes individuais e os protótipos foram importantes para identificar falhas antes da integração. Em contrapartida, durante a implementação surgiram problemas que exigiram mudanças na arquitetura e nos componentes (bombas, placa de alimentação, sensores), e o modelo posterga a integração e a validação para o fim do projeto, de modo que falhas só aparecem quando restam poucas semanas de margem, como ocorreu com a Placa de visualização. Para um sistema embarcado com várias placas, um ciclo iterativo ou incremental (por exemplo, em V ou com protótipos integrados em etapas) seria mais adequado, mantendo o rigor da fase de requisitos e antecipando a integração.
+
+    \subsection{Análise ética}
+
+    O sentido do sistema é diminuir a sobrecarga de cuidadores e voluntários de abrigos, automatizando a reposição e o monitoramento, e promover o bem-estar dos animais, garantindo acesso contínuo a água limpa.
+
+    \textbf{Impactos positivos:}
+    \begin{itemize}
+        \item \emph{Saúde preventiva:} o monitoramento de qualidade da água e a troca automática reduzem o risco de doenças associadas à água parada e contaminada;
+        \item \emph{Qualidade de vida dos cuidadores:} menos trabalho braçal diário e mais autonomia para se ausentarem sem comprometer o cuidado básico;
+        \item \emph{Apoio a abrigos:} ajuda instituições com equipe reduzida a manter um padrão de higiene que antes dependia de soluções improvisadas.
+    \end{itemize}
+
+    \textbf{Riscos e impactos negativos:}
+    \begin{itemize}
+        \item \emph{Falsa sensação de segurança:} confiar totalmente na automação pode reduzir a atenção humana; falha de energia, entupimento ou sensor descalibrado pode deixar os animais sem água adequada, o que torna fundamentais os alertas e a inspeção periódica;
+        \item \emph{Desperdício de água:} sensores mal calibrados ou muito sensíveis podem descartar água ainda própria para consumo;
+        \item \emph{Custo de manutenção e exclusão:} sensores exigem calibração e reposição periódicas, o que pode gerar custos difíceis para ONGs com orçamento limitado;
+        \item \emph{Segurança:} componentes elétricos próximos à água e a animais exigem isolamento e proteção contra sobrecorrente;
+        \item \emph{Aceitação dos gatos:} ruído ou movimento da bomba podem afastá-los.
+    \end{itemize}
+    O sistema deve ser entendido como apoio ao cuidado, e não como substituto da supervisão humana.
+
+% =====================================================================
+\section{Conclusão}
+\label{sec:conclusao}
+
+    O projeto atingiu seu objetivo principal: o bebedouro detecta o gato, circula a água enquanto ele bebe, mantém o nível, avalia a qualidade da água e faz a troca de forma automática e segura. A Placa principal funcionou como projetada, e o sistema completo foi testado com todos os cenários do roteiro apresentando o comportamento esperado, além de seis casos de teste de validação, cinco deles com resultado OK.
+
+    Descrever toda a lógica em regras e cenários antes de programar permitiu corrigir falhas ainda no papel, e a organização do código em máquina de estados tornou o comportamento previsível e fácil de testar. As camadas de proteção (estado morto ao ligar, intertravamento das bombas, tempo máximo, detecção de boias incoerentes) mostraram que um sistema com água e eletricidade precisa prever não só o funcionamento normal, mas também os defeitos. A principal lição veio da Placa de visualização: um curto-circuito comprometeu uma parte inteira do projeto, reforçando a importância de proteger as linhas de comunicação e de antecipar a integração incremental, com margem de cronograma para falhas de hardware. A página web, por sua vez, preservou a interface com o usuário com mais informações do que o previsto.
+
+    Não foram atendidos o monitoramento de turbidez (RF15) e o registro em micro SD, o ensaio de autonomia de 48 horas (RP02) não foi executado, e os requisitos de interface (RI01 a RI03) foram atendidos apenas parcialmente, pela página web. Como melhorias futuras, propõem-se: refazer a Placa de visualização com proteção adicional na UART, calibrar melhor a sonda de pH para que volte a participar da decisão de troca, reintegrar o sensor de turbidez com suporte adequado, incluir um sensor de temperatura para corrigir a leitura de TDS, acomodar a eletrônica em caixa protegida da água, realizar o ensaio de autonomia, e calibrar os limiares de qualidade com testes em campo na ONG.
