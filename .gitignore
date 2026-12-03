@@ -1,8 +1,8 @@
-# arquivos de compilação da Arduino IDE
-build/
-*.elf
-*.bin
-*.map
+# Arquivos auxiliares do LaTeX
+latex/build/*
+
+# Manter apenas o PDF no repositório
+!latex/build/*.pdf
 
 # KiCad: backups e arquivos gerados automaticamente
 *-backups/
@@ -14,10 +14,6 @@ fp-info-cache
 
 # LibreOffice: arquivos de trava de planilhas abertas
 .~lock.*#
-
-# editores
-.vscode/
-.idea/
 
 # sistema operacional
 .DS_Store
