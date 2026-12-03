@@ -11,6 +11,12 @@ Projeto desenvolvido em grupo na disciplina de Laboratório de Sistemas I.
 - A troca de água é controlada por uma máquina de estados: `NORMAL`, `AGUARDANDO`, `DESCARTANDO` e `REABASTECENDO`.
 - O ESP32 cria a própria rede Wi-Fi e serve uma página com as leituras dos sensores além de comandos para testes.
 
+<p align="center">
+  <img src="latex/imagens/diagramas/estados-e-modos.png" alt="Diagrama de Estados" width="600">
+  <br>
+  <sub>Diagrama de estados e modos de operação do sistema.</sub>
+</p>
+
 A lógica completa implementada está documentada em [`docs/`](docs/).
 
 ## Hardware
@@ -32,15 +38,24 @@ O resumo da pinagem do ESP32 em [`docs/pinagem_esp32.txt`](docs/pinagem_esp32.tx
 ```
 sistema-bebedouro/
 │
+├── .vscode/                            # Configurações Latex Workshop
+│   └── settings.json
+│
 ├── docs/                               # Documentação do projeto
 │   ├── pinagem_esp32.txt
 │   ├── logica_esp.ods
 │   └── modelagem/                      # Diagramas Visual Paradigm
 │
-├── hardware/                           # Esquemáticos e projeto das placas
 ├── firmware/
 │   ├── bebedouro/                      # Implementação do sistema completo
 │   └── testes-individuais/             # Testes isolados de bombas e sensores
+│
+├── latex/                              # Latex do relatório
+│   ├── build/                          # Relatório em *.pdf gerado
+│   ├── imagens/                        # Esquemáticos, diagramas, fotos
+│   ├── topicos/
+│   ├── main.tex
+│   └── referencias.bib       
 │
 ├── .gitignore
 ├── LICENSE
@@ -61,6 +76,28 @@ Os códigos (`.ino`) foram feitos e testados na **Arduino IDE**.
 
 1. Com o código `bebedouro/bebedouro.ino` no ESP, conecte a rede Wi-Fi criada (nome `bebedouro-gatos`).
 2. Abra o link `http://192.168.4.1` no navegador.
+
+## Como compilar o relatório LaTeX
+
+O relatório do projeto está na pasta [`latex/`](latex/) e pode ser editado utilizando a extensão **LaTeX Workshop** do VS Code.
+
+### Pré-requisitos
+
+1. Instalar a extensão [LaTeX Workshop](https://marketplace.visualstudio.com/items?itemName=James-Yu.latex-workshop).
+2. Instalar uma distribuição LaTeX:
+   - [TeX Live](https://www.tug.org/texlive/) (recomendado).
+   - [MiKTeX](https://miktex.org/) (alternativa).
+3. Caso utilize MiKTeX, instalar também o [Strawberry Perl](https://strawberryperl.com/), necessário para executar o `latexmk`.
+
+### Compilação
+
+1. Abrir o arquivo `latex/main.tex` no VS Code.
+2. Ao salvar o arquivo, a compilação será realizada automaticamente.
+3. O PDF gerado estará disponível em `latex/build/main.pdf`.
+
+As configurações de compilação automática e o diretório de saída já estão definidos em `.vscode/settings.json`.
+
+**Observação:** na primeira compilação, a distribuição LaTeX poderá instalar automaticamente alguns pacotes necessários ao relatório.
 
 ## Autores
 
